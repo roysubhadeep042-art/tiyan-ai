@@ -260,7 +260,23 @@ export default function ChatTab({
 
       if (done) {
         setIsGenerating(false)
-        window.tiyan.memory.saveConversation(finalConv)
+        const guaranteedMessages = finalMessages.map((m) => {
+          if (m.id === assistantMsgId && !m.content.trim()) {
+            return {
+              ...m,
+              content: `⚡ [OmniRoute Notice: Model ${activeModel} completed response without text content.]`,
+              isError: false
+            }
+          }
+          return m
+        })
+        const guaranteedConv = {
+          ...currentConversation,
+          messages: guaranteedMessages,
+          updatedAt: 'Just now'
+        }
+        onUpdateConversation(guaranteedConv)
+        window.tiyan.memory.saveConversation(guaranteedConv)
         cleanup()
       }
     })
@@ -505,7 +521,7 @@ export default function ChatTab({
                                 : 'bg-navy-800 border border-navy-700 text-slate-200 rounded-tl-sm shadow-md font-sans'
                           }`}
                         >
-                          {msg.content || (isGenerating ? '...' : '')}
+                          {msg.content || (isGenerating ? 'Tiyan is thinking...' : '⚡ (Response completed)')}
                         </div>
                       </div>
                     </motion.div>

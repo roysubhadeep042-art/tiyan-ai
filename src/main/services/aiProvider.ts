@@ -1,6 +1,7 @@
 import { net, app } from 'electron'
 import { existsSync, readFileSync } from 'fs'
 import { join } from 'path'
+import { desktopTools } from './desktopTools'
 
 export interface HealthStatus {
   ollama: 'online' | 'offline'
@@ -25,7 +26,6 @@ export class AIProviderManager {
    * Initialize API key by inspecting .env file in project directory or process.env
    */
   public initApiKey(): void {
-    // 1. Try reading from .env in workspace root
     try {
       const candidates = [
         join(process.cwd(), '.env'),
@@ -41,7 +41,6 @@ export class AIProviderManager {
             const trimmed = line.trim()
             if (trimmed.startsWith('OMNIROUTE_API_KEY=')) {
               let val = trimmed.substring('OMNIROUTE_API_KEY='.length).trim()
-              // Remove surrounding quotes if present
               if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) {
                 val = val.substring(1, val.length - 1).trim()
               }
@@ -187,7 +186,9 @@ export class AIProviderManager {
         body
       })
     } catch (networkErr: any) {
-      throw new Error(`Failed to connect to Ollama at ${this.ollamaBaseUrl}: ${networkErr.message || 'Connection refused. Ensure Ollama is running.'}`)
+      throw new Error(
+        `Failed to connect to Ollama at ${this.ollamaBaseUrl}: ${networkErr.message || 'Connection refused. Ensure Ollama is running.'}`
+      )
     }
 
     if (!response.ok || !response.body) {
@@ -205,6 +206,7 @@ export class AIProviderManager {
     const reader = response.body.getReader()
     const decoder = new TextDecoder()
     let buffer = ''
+    let totalAccumulated = ''
 
     while (true) {
       const { done, value } = await reader.read()
@@ -222,6 +224,7 @@ export class AIProviderManager {
             throw new Error(`Ollama stream error: ${json.error}`)
           }
           if (json.message && json.message.content) {
+            totalAccumulated += json.message.content
             onChunk(json.message.content)
           }
         } catch (e: any) {
@@ -229,9 +232,14 @@ export class AIProviderManager {
         }
       }
     }
+
+    if (!totalAccumulated.trim()) {
+      const fallback = `⚡ [Ollama Diagnostic: Model "${model}" completed with HTTP ${response.status}, but returned no text delta.]`
+      onChunk(fallback)
+    }
   }
 
-  // ── OmniRoute Chat Stream (/v1/chat/completions OpenAI-compatible format) ────
+  // ── OmniRoute Chat Stream (/v1/chat/completions Multi-Format & Tools Parser) ──
   private async chatOmniRoute(
     model: string,
     messages: ChatMessage[],
@@ -248,12 +256,44 @@ export class AIProviderManager {
       headers['Authorization'] = `Bearer ${apiKey}`
     }
 
+    // Provide workspace tools definitions so tiyan-coding can invoke desktop tools
+    const tools = [
+      {
+        type: 'function',
+        function: {
+          name: 'list_files',
+          description: 'List project files in the active workspace project (e.g. AshuAITosh React/Vite source)',
+          parameters: {
+            type: 'object',
+            properties: {
+              subDir: { type: 'string', description: 'Optional subdirectory to inspect' }
+            }
+          }
+        }
+      },
+      {
+        type: 'function',
+        function: {
+          name: 'read_file',
+          description: 'Read the contents of a specific file in the active workspace project',
+          parameters: {
+            type: 'object',
+            properties: {
+              relativePath: { type: 'string', description: 'Relative path of the file to read, e.g. App.tsx' }
+            },
+            required: ['relativePath']
+          }
+        }
+      }
+    ]
+
     const payload = {
       model: model || 'tiyan-coding',
       messages: messages.map((m) => ({
         role: m.role,
         content: m.content
       })),
+      tools,
       stream: true
     }
 
@@ -265,7 +305,9 @@ export class AIProviderManager {
         body: JSON.stringify(payload)
       })
     } catch (networkErr: any) {
-      throw new Error(`Failed to connect to OmniRoute at ${this.omniRouteBaseUrl}: ${networkErr.message || 'Connection refused. Ensure OmniRoute is running on port 20128.'}`)
+      throw new Error(
+        `Failed to connect to OmniRoute at ${this.omniRouteBaseUrl}: ${networkErr.message || 'Connection refused. Ensure OmniRoute is running on port 20128.'}`
+      )
     }
 
     if (!response.ok || !response.body) {
@@ -283,7 +325,9 @@ export class AIProviderManager {
       }
 
       if (response.status === 401) {
-        throw new Error(`OmniRoute error (HTTP 401 Unauthorized): Invalid or missing API key. Please verify your OmniRoute API key in Settings. (${errorBody || 'Unauthorized'})`)
+        throw new Error(
+          `OmniRoute error (HTTP 401 Unauthorized): Invalid or missing API key. Please check your OmniRoute API key in Settings. (${errorBody || 'Unauthorized'})`
+        )
       }
 
       throw new Error(`OmniRoute error (HTTP ${response.status}): ${errorBody || response.statusText || 'Request failed'}`)
@@ -292,35 +336,201 @@ export class AIProviderManager {
     const reader = response.body.getReader()
     const decoder = new TextDecoder()
     let buffer = ''
+    let totalTextAccumulated = ''
+    let finishReason: string | null = null
+    const toolCallAccumulator: Array<{ id: string; name: string; args: string }> = []
 
     while (true) {
       const { done, value } = await reader.read()
       if (done) break
 
-      buffer += decoder.decode(value, { stream: true })
+      const chunkText = decoder.decode(value, { stream: true })
+      buffer += chunkText
       const lines = buffer.split('\n')
       buffer = lines.pop() || '' // keep last incomplete line
 
       for (const line of lines) {
         const trimmed = line.trim()
-        if (!trimmed.startsWith('data:')) continue
-        const dataStr = trimmed.replace(/^data:\s*/, '')
+        if (!trimmed) continue
+
+        // Check if line is SSE data line
+        let dataStr = ''
+        if (trimmed.startsWith('data:')) {
+          dataStr = trimmed.replace(/^data:\s*/, '').trim()
+        } else if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
+          // Non-SSE single JSON line
+          dataStr = trimmed
+        } else {
+          continue
+        }
+
         if (dataStr === '[DONE]') continue
 
         try {
           const json = JSON.parse(dataStr)
+
           if (json.error) {
-            throw new Error(`OmniRoute stream error: ${typeof json.error === 'string' ? json.error : json.error.message}`)
+            const errStr = typeof json.error === 'string' ? json.error : json.error.message || JSON.stringify(json.error)
+            throw new Error(`OmniRoute stream error: ${errStr}`)
           }
-          // OpenAI-compatible chat completion SSE format: choices[0].delta.content
-          const deltaContent = json.choices?.[0]?.delta?.content
-          if (typeof deltaContent === 'string') {
-            onChunk(deltaContent)
+
+          // 1. Extract text from various provider schemas:
+          // - OpenAI SSE: choices[0].delta.content
+          // - Anthropic/Claude SSE: choices[0].delta.text or delta.text
+          // - Non-streaming OpenAI: choices[0].message.content
+          // - Anthropic non-streaming: content[0].text
+          // - Generic text: choices[0].text
+          let textDelta: string | null = null
+          if (typeof json.choices?.[0]?.delta?.content === 'string') {
+            textDelta = json.choices[0].delta.content
+          } else if (typeof json.choices?.[0]?.delta?.text === 'string') {
+            textDelta = json.choices[0].delta.text
+          } else if (typeof json.choices?.[0]?.message?.content === 'string') {
+            textDelta = json.choices[0].message.content
+          } else if (typeof json.choices?.[0]?.text === 'string') {
+            textDelta = json.choices[0].text
+          } else if (typeof json.delta?.text === 'string') {
+            textDelta = json.delta.text
+          } else if (Array.isArray(json.content) && typeof json.content[0]?.text === 'string') {
+            textDelta = json.content[0].text
+          }
+
+          if (textDelta) {
+            totalTextAccumulated += textDelta
+            onChunk(textDelta)
+          }
+
+          // 2. Track finish reason
+          if (json.choices?.[0]?.finish_reason) {
+            finishReason = json.choices[0].finish_reason
+          } else if (json.finish_reason) {
+            finishReason = json.finish_reason
+          }
+
+          // 3. Accumulate tool_calls from choices[0].delta.tool_calls or choices[0].message.tool_calls
+          const toolCalls = json.choices?.[0]?.delta?.tool_calls || json.choices?.[0]?.message?.tool_calls
+          if (Array.isArray(toolCalls)) {
+            for (const tc of toolCalls) {
+              const idx = tc.index ?? 0
+              if (!toolCallAccumulator[idx]) {
+                toolCallAccumulator[idx] = {
+                  id: tc.id || `call_${idx}`,
+                  name: tc.function?.name || '',
+                  args: tc.function?.arguments || ''
+                }
+              } else {
+                if (tc.id) toolCallAccumulator[idx].id = tc.id
+                if (tc.function?.name) toolCallAccumulator[idx].name += tc.function.name
+                if (tc.function?.arguments) toolCallAccumulator[idx].args += tc.function.arguments
+              }
+            }
           }
         } catch (e: any) {
           if (e.message && e.message.startsWith('OmniRoute stream error:')) throw e
         }
       }
+    }
+
+    // Process leftover buffer as full non-streaming JSON if nothing was accumulated
+    if (buffer.trim() && !totalTextAccumulated) {
+      try {
+        const cleanBuf = buffer.trim().replace(/^data:\s*/, '')
+        if (cleanBuf !== '[DONE]') {
+          const json = JSON.parse(cleanBuf)
+          const content =
+            json.choices?.[0]?.message?.content ||
+            json.choices?.[0]?.delta?.content ||
+            json.choices?.[0]?.delta?.text ||
+            json.content?.[0]?.text
+          if (typeof content === 'string' && content) {
+            totalTextAccumulated += content
+            onChunk(content)
+          }
+          const tc = json.choices?.[0]?.message?.tool_calls || json.choices?.[0]?.delta?.tool_calls
+          if (Array.isArray(tc)) {
+            for (const item of tc) {
+              toolCallAccumulator.push({
+                id: item.id || 'call_0',
+                name: item.function?.name || '',
+                args: item.function?.arguments || ''
+              })
+            }
+          }
+        }
+      } catch {
+        // ignore JSON parse error on trailing buffer
+      }
+    }
+
+    // ── Execute Tool Calls (Desktop Tools & Workspace Inspection) ───────────────
+    if (toolCallAccumulator.length > 0) {
+      for (const tc of toolCallAccumulator) {
+        if (!tc || !tc.name) continue
+        const toolName = tc.name.toLowerCase()
+
+        if (toolName.includes('list_files') || toolName.includes('listfiles')) {
+          onChunk('\n\n🛠️ *Invoking tool:* `list_files`...\n')
+          const res = await desktopTools.listFiles()
+          const targetDir = desktopTools.getTargetDirectory()
+          let out = `\n📁 **Workspace Files (${res.files.length} items)** in \`${targetDir}\`:\n\n`
+          if (res.success && res.files && res.files.length > 0) {
+            const topFiles = res.files.slice(0, 35)
+            for (const f of topFiles) {
+              out += `- ${f.isDirectory ? '📁' : '📄'} \`${f.relativePath}\`${f.size > 0 ? ` (${Math.round(f.size / 1024)} KB)` : ''}\n`
+            }
+            if (res.files.length > 35) {
+              out += `\n_... and ${res.files.length - 35} more files (see full list in the Workspace & Tools panel)_\n`
+            }
+          } else {
+            out += `No files found or error: ${res.error || 'Empty workspace'}\n`
+          }
+          totalTextAccumulated += out
+          onChunk(out)
+        } else if (toolName.includes('read_file') || toolName.includes('readfile')) {
+          let argsObj: any = {}
+          try {
+            argsObj = JSON.parse(tc.args)
+          } catch {
+            argsObj = { relativePath: tc.args }
+          }
+          const relPath = argsObj.relativePath || argsObj.path || 'App.tsx'
+          onChunk(`\n\n🛠️ *Invoking tool:* \`read_file\` (\`${relPath}\`)...\n`)
+          const res = await desktopTools.readFile(relPath)
+          let out = `\n📄 **File Contents:** \`${relPath}\`\n\n`
+          if (res.success && typeof res.content === 'string') {
+            out += `\`\`\`tsx\n${res.content.slice(0, 2500)}\n\`\`\`\n`
+            if (res.content.length > 2500) {
+              out += `\n_(Preview truncated at 2,500 chars. Total: ${res.content.length} chars. Inspect full file in Workspace & Tools panel)_\n`
+            }
+          } else {
+            out += `Could not read file: ${res.error || 'File not found'}\n`
+          }
+          totalTextAccumulated += out
+          onChunk(out)
+        } else if (toolName.includes('run_command') || toolName.includes('runcommand')) {
+          let argsObj: any = {}
+          try {
+            argsObj = JSON.parse(tc.args)
+          } catch {
+            argsObj = { command: tc.args }
+          }
+          const cmd = argsObj.command || tc.args || 'npm run build'
+          const out = `\n\n⚙️ **Tool Action Requested: \`run_command\`**\nCommand: \`${cmd}\`\n\n_Security Notice: Shell execution modifies environment state. Please confirm and run this command via the **Workspace & Tools** panel on the right._\n`
+          totalTextAccumulated += out
+          onChunk(out)
+        } else {
+          const out = `\n\n🛠️ **Tool Invocation: \`${tc.name}\`**\n\`\`\`json\n${tc.args}\n\`\`\`\n`
+          totalTextAccumulated += out
+          onChunk(out)
+        }
+      }
+    }
+
+    // ── Fallback Guarantee: Assistant Bubble Is NEVER Empty ──────────────────
+    if (!totalTextAccumulated.trim()) {
+      const diag = `⚡ [OmniRoute Status: Model "${model}" responded with HTTP ${response.status} (finish_reason: ${finishReason || 'stop'}). No text delta was returned in the stream. Response headers: ${response.headers.get('content-type') || 'none'}]`
+      totalTextAccumulated = diag
+      onChunk(diag)
     }
   }
 
