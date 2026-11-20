@@ -1,0 +1,216 @@
+import React, { useState } from 'react'
+import { motion, AnimatePresence } from 'framer-motion'
+import { Message, Conversation, AppSettings } from '../../shared/types/dashboard'
+
+interface ChatTabProps {
+  currentConversation: Conversation
+  onUpdateConversation: (conv: Conversation) => void
+  settings: AppSettings
+}
+
+export default function ChatTab({
+  currentConversation,
+  onUpdateConversation,
+  settings
+}: ChatTabProps): React.JSX.Element {
+  const [inputMessage, setInputMessage] = useState('')
+  const [isGenerating, setIsGenerating] = useState(false)
+
+  const activeModel =
+    settings.activeProvider === 'ollama' ? settings.ollamaModel : settings.omniRouteModel
+
+  const handleSend = async (e: React.FormEvent): Promise<void> => {
+    e.preventDefault()
+    if (!inputMessage.trim() || isGenerating) return
+
+    const userMsg: Message = {
+      id: Date.now().toString(),
+      role: 'user',
+      content: inputMessage,
+      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+    }
+
+    const updatedMessages = [...currentConversation.messages, userMsg]
+    onUpdateConversation({
+      ...currentConversation,
+      messages: updatedMessages,
+      model: activeModel,
+      updatedAt: 'Just now'
+    })
+
+    setInputMessage('')
+    setIsGenerating(true)
+
+    // Create placeholder assistant message for streaming
+    const assistantMsgId = (Date.now() + 1).toString()
+    const assistantMsg: Message = {
+      id: assistantMsgId,
+      role: 'assistant',
+      content: '',
+      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+      model: activeModel
+    }
+
+    const messagesWithPlaceholder = [...updatedMessages, assistantMsg]
+    onUpdateConversation({
+      ...currentConversation,
+      messages: messagesWithPlaceholder,
+      model: activeModel,
+      updatedAt: 'Just now'
+    })
+
+    // Subscribe to IPC stream chunks
+    const cleanup = window.tiyan.ai.onStreamChunk(({ chunk, done }) => {
+      onUpdateConversation({
+        ...currentConversation,
+        messages: messagesWithPlaceholder.map((m) =>
+          m.id === assistantMsgId ? { ...m, content: m.content + chunk } : m
+        ),
+        updatedAt: 'Just now'
+      })
+
+      if (done) {
+        setIsGenerating(false)
+        cleanup()
+      }
+    })
+
+    // Format messages for backend
+    const apiMessages = updatedMessages.map((m) => ({
+      role: m.role,
+      content: m.content
+    }))
+
+    try {
+      const res = await window.tiyan.ai.chatStream(
+        settings.activeProvider,
+        activeModel,
+        apiMessages
+      )
+      if (!res.success) {
+        // Error handled via chunk
+        setIsGenerating(false)
+        cleanup()
+      }
+    } catch (err: any) {
+      setIsGenerating(false)
+      cleanup()
+    }
+  }
+
+  return (
+    <div className="flex-1 flex flex-col h-full overflow-hidden bg-navy-900">
+      {/* Chat Header */}
+      <div className="px-6 py-3.5 bg-navy-800/80 border-b border-navy-700 flex items-center justify-between flex-shrink-0">
+        <div className="flex items-center gap-3">
+          <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-cyan-500 to-blue-600 flex items-center justify-center shadow-md">
+            <span>⚡</span>
+          </div>
+          <div>
+            <h3 className="text-xs font-bold text-slate-100">{currentConversation.title}</h3>
+            <p className="text-[10px] text-cyan-400 font-mono">
+              Provider: {settings.activeProvider.toUpperCase()} · Model: {activeModel}
+            </p>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <span className="text-[11px] font-mono text-slate-400 bg-navy-900 px-3 py-1 rounded-lg border border-navy-700">
+            {currentConversation.messages.length} messages
+          </span>
+        </div>
+      </div>
+
+      {/* Message List */}
+      <div className="flex-1 overflow-y-auto p-6 flex flex-col gap-4">
+        {currentConversation.messages.length === 0 ? (
+          <div className="flex-1 flex flex-col items-center justify-center text-center gap-3 text-slate-500">
+            <div className="w-12 h-12 rounded-2xl bg-navy-800 border border-navy-700 flex items-center justify-center text-2xl">
+              💬
+            </div>
+            <p className="text-sm font-medium text-slate-300">Start a conversation with TIYAN AI</p>
+            <p className="text-xs max-w-xs text-slate-500">
+              Type a prompt below to stream real AI responses from OmniRoute or Ollama.
+            </p>
+          </div>
+        ) : (
+          <AnimatePresence>
+            {currentConversation.messages.map((msg) => {
+              const isUser = msg.role === 'user'
+              return (
+                <motion.div
+                  key={msg.id}
+                  initial={{ opacity: 0, y: 10 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ duration: 0.3 }}
+                  className={`flex gap-3 max-w-3xl ${isUser ? 'ml-auto flex-row-reverse' : 'mr-auto'}`}
+                >
+                  <div
+                    className={`w-8 h-8 rounded-xl flex items-center justify-center flex-shrink-0 text-xs font-bold ${
+                      isUser
+                        ? 'bg-gradient-to-br from-blue-600 to-indigo-600 text-white shadow-md'
+                        : 'bg-gradient-to-br from-cyan-500 to-blue-500 text-white shadow-md'
+                    }`}
+                  >
+                    {isUser ? 'U' : 'T'}
+                  </div>
+
+                  <div className="flex flex-col gap-1 min-w-0">
+                    <div className="flex items-center gap-2 px-1">
+                      <span className="text-[11px] font-semibold text-slate-400">
+                        {isUser ? 'You' : 'Tiyan AI'}
+                      </span>
+                      <span className="text-[10px] text-slate-600 font-mono">{msg.timestamp}</span>
+                      {msg.model && (
+                        <span className="text-[9px] font-mono bg-navy-800 text-cyan-400 px-1.5 py-0.5 rounded border border-navy-700">
+                          {msg.model}
+                        </span>
+                      )}
+                    </div>
+
+                    <div
+                      className={`p-4 rounded-2xl text-sm leading-relaxed whitespace-pre-wrap break-words ${
+                        isUser
+                          ? 'bg-blue-600 text-white rounded-tr-sm shadow-md'
+                          : 'bg-navy-800 border border-navy-700 text-slate-200 rounded-tl-sm shadow-md font-sans'
+                      }`}
+                    >
+                      {msg.content || (isGenerating ? '...' : '')}
+                    </div>
+                  </div>
+                </motion.div>
+              )
+            })}
+          </AnimatePresence>
+        )}
+      </div>
+
+      {/* Input Footer */}
+      <div className="p-4 bg-navy-800/80 border-t border-navy-700 flex-shrink-0">
+        <form onSubmit={handleSend} className="flex gap-3 items-center">
+          <input
+            type="text"
+            value={inputMessage}
+            onChange={(e) => setInputMessage(e.target.value)}
+            placeholder={`Ask ${settings.activeProvider === 'ollama' ? 'Ollama' : 'OmniRoute'} (${activeModel})...`}
+            className="flex-1 bg-navy-900 border border-navy-700 rounded-xl px-4 py-3 text-sm text-slate-200 placeholder-slate-500 focus:outline-none focus:border-cyan-500 transition-colors shadow-inner"
+          />
+          <motion.button
+            type="submit"
+            disabled={!inputMessage.trim() || isGenerating}
+            className={`px-6 py-3 rounded-xl text-sm font-semibold flex items-center gap-2 shadow-lg transition-all ${
+              !inputMessage.trim() || isGenerating
+                ? 'bg-navy-700 text-slate-500 cursor-not-allowed'
+                : 'bg-gradient-to-r from-cyan-500 to-blue-600 text-white shadow-cyan-500/25 hover:shadow-cyan-500/40'
+            }`}
+            whileHover={inputMessage.trim() && !isGenerating ? { scale: 1.02 } : {}}
+            whileTap={inputMessage.trim() && !isGenerating ? { scale: 0.98 } : {}}
+          >
+            <span>{isGenerating ? 'Streaming...' : 'Send'}</span>
+            <span>⚡</span>
+          </motion.button>
+        </form>
+      </div>
+    </div>
+  )
+}
