@@ -238,34 +238,53 @@ export default function ChatTab({
     }
     onUpdateConversation(placeholderConv)
 
-    const cleanup = window.tiyan.ai.onStreamChunk(({ chunk, done, error }) => {
-      const isErrChunk = !!error || chunk.includes('⚠️ Error:')
-      const finalMessages = messagesWithPlaceholder.map((m) => {
+    let accumulatedAssistantText = ''
+    let isEncounteredError = false
+
+    const cleanup = window.tiyan.ai.onStreamChunk(({ chunk, done, error, fullText }) => {
+      if (chunk) {
+        accumulatedAssistantText += chunk
+      }
+      if (fullText && !accumulatedAssistantText) {
+        accumulatedAssistantText = fullText
+      }
+      if (error || chunk?.includes('⚠️ Error:')) {
+        isEncounteredError = true
+      }
+
+      const currentContent = accumulatedAssistantText || fullText || ''
+
+      const streamingMessages = messagesWithPlaceholder.map((m) => {
         if (m.id === assistantMsgId) {
           return {
             ...m,
-            content: m.content + chunk,
-            isError: m.isError || isErrChunk
+            content: currentContent,
+            isError: m.isError || isEncounteredError
           }
         }
         return m
       })
 
-      const finalConv = {
+      const streamingConv = {
         ...currentConversation,
-        messages: finalMessages,
+        messages: streamingMessages,
         updatedAt: 'Just now'
       }
-      onUpdateConversation(finalConv)
+      onUpdateConversation(streamingConv)
 
       if (done) {
         setIsGenerating(false)
-        const guaranteedMessages = finalMessages.map((m) => {
-          if (m.id === assistantMsgId && !m.content.trim()) {
+        const guaranteedContent =
+          accumulatedAssistantText.trim() ||
+          fullText?.trim() ||
+          `⚡ [OmniRoute Notice: Model ${activeModel} completed response without text content.]`
+
+        const guaranteedMessages = messagesWithPlaceholder.map((m) => {
+          if (m.id === assistantMsgId) {
             return {
               ...m,
-              content: `⚡ [OmniRoute Notice: Model ${activeModel} completed response without text content.]`,
-              isError: false
+              content: guaranteedContent,
+              isError: isEncounteredError
             }
           }
           return m
@@ -301,7 +320,9 @@ export default function ChatTab({
           if (m.id === assistantMsgId) {
             return {
               ...m,
-              content: m.content ? `${m.content}\n\n⚠️ Error: ${errMsgText}` : `⚠️ Error: ${errMsgText}`,
+              content: accumulatedAssistantText
+                ? `${accumulatedAssistantText}\n\n⚠️ Error: ${errMsgText}`
+                : `⚠️ Error: ${errMsgText}`,
               isError: true
             }
           }
@@ -314,6 +335,25 @@ export default function ChatTab({
         }
         onUpdateConversation(errConv)
         window.tiyan.memory.saveConversation(errConv)
+      } else if (res.text && !accumulatedAssistantText.trim()) {
+        accumulatedAssistantText = res.text
+        const syncedMessages = messagesWithPlaceholder.map((m) => {
+          if (m.id === assistantMsgId) {
+            return {
+              ...m,
+              content: res.text!,
+              isError: false
+            }
+          }
+          return m
+        })
+        const syncedConv = {
+          ...currentConversation,
+          messages: syncedMessages,
+          updatedAt: 'Just now'
+        }
+        onUpdateConversation(syncedConv)
+        window.tiyan.memory.saveConversation(syncedConv)
       }
     } catch (err: any) {
       setIsGenerating(false)
@@ -323,7 +363,9 @@ export default function ChatTab({
         if (m.id === assistantMsgId) {
           return {
             ...m,
-            content: m.content ? `${m.content}\n\n⚠️ Error: ${errMsgText}` : `⚠️ Error: ${errMsgText}`,
+            content: accumulatedAssistantText
+              ? `${accumulatedAssistantText}\n\n⚠️ Error: ${errMsgText}`
+              : `⚠️ Error: ${errMsgText}`,
             isError: true
           }
         }

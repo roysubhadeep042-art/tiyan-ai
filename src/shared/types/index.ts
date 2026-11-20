@@ -47,8 +47,8 @@ export interface TiyanAPI {
       provider: 'ollama' | 'omniroute',
       model: string,
       messages: Array<{ role: 'user' | 'assistant' | 'system'; content: string }>
-    ) => Promise<{ success: boolean; error?: string }>
-    onStreamChunk: (callback: (data: { chunk: string; done: boolean; error?: string }) => void) => () => void
+    ) => Promise<{ success: boolean; text?: string; error?: string }>
+    onStreamChunk: (callback: (data: { chunk: string; done: boolean; error?: string; fullText?: string }) => void) => () => void
     setOmniRouteKey: (key: string) => Promise<{ success: boolean }>
     getOmniRouteKey: () => Promise<string>
   }

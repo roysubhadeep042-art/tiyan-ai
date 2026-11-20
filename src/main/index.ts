@@ -177,12 +177,17 @@ ipcMain.handle(
         })
       }
 
-      await aiProviderManager.chatStream(provider, model, enhancedMessages, (chunk: string) => {
-        event.sender.send(channel, { chunk, done: false })
-      })
+      const fullResponse = await aiProviderManager.chatStream(
+        provider,
+        model,
+        enhancedMessages,
+        (chunk: string) => {
+          event.sender.send(channel, { chunk, done: false })
+        }
+      )
 
-      event.sender.send(channel, { chunk: '', done: true })
-      return { success: true }
+      event.sender.send(channel, { chunk: '', done: true, fullText: fullResponse })
+      return { success: true, text: fullResponse }
     } catch (error: any) {
       const errMsg = error.message || String(error)
       // Send error chunk explicitly so the stream UI terminates and displays error

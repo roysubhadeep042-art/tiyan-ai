@@ -32,14 +32,14 @@ const tiyanAPI: TiyanAPI = {
       provider: 'ollama' | 'omniroute',
       model: string,
       messages: Array<{ role: 'user' | 'assistant' | 'system'; content: string }>
-    ): Promise<{ success: boolean; error?: string }> =>
+    ): Promise<{ success: boolean; text?: string; error?: string }> =>
       ipcRenderer.invoke('ai:chat-stream', provider, model, messages),
     onStreamChunk: (
-      callback: (data: { chunk: string; done: boolean; error?: string }) => void
+      callback: (data: { chunk: string; done: boolean; error?: string; fullText?: string }) => void
     ) => {
       const subscription = (
         _event: any,
-        data: { chunk: string; done: boolean; error?: string }
+        data: { chunk: string; done: boolean; error?: string; fullText?: string }
       ) => callback(data)
       ipcRenderer.on('ai:stream-chunk', subscription)
       return () => {

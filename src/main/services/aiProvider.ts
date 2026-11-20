@@ -156,11 +156,11 @@ export class AIProviderManager {
     model: string,
     messages: ChatMessage[],
     onChunk: (chunk: string) => void
-  ): Promise<void> {
+  ): Promise<string> {
     if (provider === 'ollama') {
-      await this.chatOllama(model, messages, onChunk)
+      return await this.chatOllama(model, messages, onChunk)
     } else {
-      await this.chatOmniRoute(model, messages, onChunk)
+      return await this.chatOmniRoute(model, messages, onChunk)
     }
   }
 
@@ -169,7 +169,7 @@ export class AIProviderManager {
     model: string,
     messages: ChatMessage[],
     onChunk: (chunk: string) => void
-  ): Promise<void> {
+  ): Promise<string> {
     const url = `${this.ollamaBaseUrl}/api/chat`
     const body = JSON.stringify({
       model: model || 'qwen2.5-coder:3b',
@@ -235,8 +235,11 @@ export class AIProviderManager {
 
     if (!totalAccumulated.trim()) {
       const fallback = `⚡ [Ollama Diagnostic: Model "${model}" completed with HTTP ${response.status}, but returned no text delta.]`
+      totalAccumulated = fallback
       onChunk(fallback)
     }
+
+    return totalAccumulated
   }
 
   // ── OmniRoute Chat Stream (/v1/chat/completions Multi-Format & Tools Parser) ──
@@ -244,7 +247,7 @@ export class AIProviderManager {
     model: string,
     messages: ChatMessage[],
     onChunk: (chunk: string) => void
-  ): Promise<void> {
+  ): Promise<string> {
     const url = `${this.omniRouteBaseUrl}/v1/chat/completions`
     const apiKey = this.getApiKey()
 
@@ -340,6 +343,68 @@ export class AIProviderManager {
     let finishReason: string | null = null
     const toolCallAccumulator: Array<{ id: string; name: string; args: string }> = []
 
+    /**
+     * Comprehensive multi-provider text extraction helper
+     * Handles OpenAI SSE, Google Gemini native candidates, Anthropic text/content, and reasoning deltas
+     */
+    const extractTextFromChunk = (json: any): string | null => {
+      if (!json || typeof json !== 'object') return null
+
+      // 1. OpenAI / standard SSE choices[0].delta or choices[0].message
+      const choice = Array.isArray(json.choices) && json.choices.length > 0 ? json.choices[0] : null
+      if (choice) {
+        if (typeof choice.delta?.content === 'string') return choice.delta.content
+        if (Array.isArray(choice.delta?.content)) {
+          const parts = choice.delta.content
+            .map((p: any) => (typeof p === 'string' ? p : p?.text || ''))
+            .join('')
+          if (parts) return parts
+        }
+        if (typeof choice.delta?.reasoning_content === 'string') return choice.delta.reasoning_content
+        if (typeof choice.delta?.text === 'string') return choice.delta.text
+        if (typeof choice.message?.content === 'string') return choice.message.content
+        if (Array.isArray(choice.message?.content)) {
+          const parts = choice.message.content
+            .map((p: any) => (typeof p === 'string' ? p : p?.text || ''))
+            .join('')
+          if (parts) return parts
+        }
+        if (typeof choice.message?.reasoning_content === 'string') return choice.message.reasoning_content
+        if (typeof choice.text === 'string') return choice.text
+      }
+
+      // 2. Google Gemini native SSE candidates[0].content.parts or candidates[0].delta.parts
+      const candidate = Array.isArray(json.candidates) && json.candidates.length > 0 ? json.candidates[0] : null
+      if (candidate) {
+        if (Array.isArray(candidate.content?.parts)) {
+          const parts = candidate.content.parts
+            .map((p: any) => (typeof p === 'string' ? p : p?.text || ''))
+            .join('')
+          if (parts) return parts
+        }
+        if (Array.isArray(candidate.delta?.parts)) {
+          const parts = candidate.delta.parts
+            .map((p: any) => (typeof p === 'string' ? p : p?.text || ''))
+            .join('')
+          if (parts) return parts
+        }
+        if (typeof candidate.text === 'string') return candidate.text
+      }
+
+      // 3. Anthropic / direct delta or content
+      if (typeof json.delta?.text === 'string') return json.delta.text
+      if (typeof json.delta?.content === 'string') return json.delta.content
+      if (Array.isArray(json.content)) {
+        const parts = json.content
+          .map((c: any) => (typeof c === 'string' ? c : c?.text || ''))
+          .join('')
+        if (parts) return parts
+      }
+      if (typeof json.text === 'string') return json.text
+
+      return null
+    }
+
     while (true) {
       const { done, value } = await reader.read()
       if (done) break
@@ -367,6 +432,7 @@ export class AIProviderManager {
         if (dataStr === '[DONE]') continue
 
         try {
+          console.log('[OmniRoute SSE Chunk]', dataStr.slice(0, 200))
           const json = JSON.parse(dataStr)
 
           if (json.error) {
@@ -374,27 +440,8 @@ export class AIProviderManager {
             throw new Error(`OmniRoute stream error: ${errStr}`)
           }
 
-          // 1. Extract text from various provider schemas:
-          // - OpenAI SSE: choices[0].delta.content
-          // - Anthropic/Claude SSE: choices[0].delta.text or delta.text
-          // - Non-streaming OpenAI: choices[0].message.content
-          // - Anthropic non-streaming: content[0].text
-          // - Generic text: choices[0].text
-          let textDelta: string | null = null
-          if (typeof json.choices?.[0]?.delta?.content === 'string') {
-            textDelta = json.choices[0].delta.content
-          } else if (typeof json.choices?.[0]?.delta?.text === 'string') {
-            textDelta = json.choices[0].delta.text
-          } else if (typeof json.choices?.[0]?.message?.content === 'string') {
-            textDelta = json.choices[0].message.content
-          } else if (typeof json.choices?.[0]?.text === 'string') {
-            textDelta = json.choices[0].text
-          } else if (typeof json.delta?.text === 'string') {
-            textDelta = json.delta.text
-          } else if (Array.isArray(json.content) && typeof json.content[0]?.text === 'string') {
-            textDelta = json.content[0].text
-          }
-
+          // 1. Extract text from various provider schemas
+          const textDelta = extractTextFromChunk(json)
           if (textDelta) {
             totalTextAccumulated += textDelta
             onChunk(textDelta)
@@ -408,7 +455,7 @@ export class AIProviderManager {
           }
 
           // 3. Accumulate tool_calls from choices[0].delta.tool_calls or choices[0].message.tool_calls
-          const toolCalls = json.choices?.[0]?.delta?.tool_calls || json.choices?.[0]?.message?.tool_calls
+          const toolCalls = json.choices?.[0]?.delta?.tool_calls || json.choices?.[0]?.message?.tool_calls || json.tool_calls
           if (Array.isArray(toolCalls)) {
             for (const tc of toolCalls) {
               const idx = tc.index ?? 0
@@ -425,6 +472,20 @@ export class AIProviderManager {
               }
             }
           }
+
+          // Also check Gemini candidate functionCall format
+          const candidate = Array.isArray(json.candidates) && json.candidates.length > 0 ? json.candidates[0] : null
+          if (candidate && Array.isArray(candidate.content?.parts)) {
+            for (const part of candidate.content.parts) {
+              if (part.functionCall) {
+                toolCallAccumulator.push({
+                  id: `gemini_call_${toolCallAccumulator.length}`,
+                  name: part.functionCall.name || '',
+                  args: typeof part.functionCall.args === 'object' ? JSON.stringify(part.functionCall.args) : String(part.functionCall.args || '')
+                })
+              }
+            }
+          }
         } catch (e: any) {
           if (e.message && e.message.startsWith('OmniRoute stream error:')) throw e
         }
@@ -432,21 +493,17 @@ export class AIProviderManager {
     }
 
     // Process leftover buffer as full non-streaming JSON if nothing was accumulated
-    if (buffer.trim() && !totalTextAccumulated) {
+    if (buffer.trim()) {
       try {
         const cleanBuf = buffer.trim().replace(/^data:\s*/, '')
         if (cleanBuf !== '[DONE]') {
           const json = JSON.parse(cleanBuf)
-          const content =
-            json.choices?.[0]?.message?.content ||
-            json.choices?.[0]?.delta?.content ||
-            json.choices?.[0]?.delta?.text ||
-            json.content?.[0]?.text
-          if (typeof content === 'string' && content) {
+          const content = extractTextFromChunk(json)
+          if (content && !totalTextAccumulated) {
             totalTextAccumulated += content
             onChunk(content)
           }
-          const tc = json.choices?.[0]?.message?.tool_calls || json.choices?.[0]?.delta?.tool_calls
+          const tc = json.choices?.[0]?.message?.tool_calls || json.choices?.[0]?.delta?.tool_calls || json.tool_calls
           if (Array.isArray(tc)) {
             for (const item of tc) {
               toolCallAccumulator.push({
@@ -532,6 +589,8 @@ export class AIProviderManager {
       totalTextAccumulated = diag
       onChunk(diag)
     }
+
+    return totalTextAccumulated
   }
 
   // ── Helper: fetch with timeout ──────────────────────────────────────────────
