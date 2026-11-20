@@ -31,6 +31,7 @@ desktop.ini
 # IDE
 .vscode/settings.json
 .idea/
+.claude/
 *.suo
 *.user
 

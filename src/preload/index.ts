@@ -1,6 +1,13 @@
 import { contextBridge, ipcRenderer } from 'electron'
+import {
+  TiyanAPI,
+  WorkspaceFile,
+  CommandResult,
+  SystemTelemetry,
+  VoiceListenResult
+} from '../shared/types'
 
-const tiyanAPI = {
+const tiyanAPI: TiyanAPI = {
   window: {
     minimize: (): Promise<void> => ipcRenderer.invoke('window:minimize'),
     maximize: (): Promise<void> => ipcRenderer.invoke('window:maximize'),
@@ -13,7 +20,8 @@ const tiyanAPI = {
       nodeVersion: string
       electronVersion: string
       chromiumVersion: string
-    }> => ipcRenderer.invoke('system:info')
+    }> => ipcRenderer.invoke('system:info'),
+    getTelemetry: (): Promise<SystemTelemetry> => ipcRenderer.invoke('system:telemetry')
   },
   ai: {
     checkHealth: (): Promise<{ ollama: 'online' | 'offline'; omniRoute: 'online' | 'offline' }> =>
@@ -26,21 +34,73 @@ const tiyanAPI = {
       messages: Array<{ role: 'user' | 'assistant' | 'system'; content: string }>
     ): Promise<{ success: boolean; error?: string }> =>
       ipcRenderer.invoke('ai:chat-stream', provider, model, messages),
-    onStreamChunk: (callback: (data: { chunk: string; done: boolean }) => void) => {
-      const subscription = (_event: any, data: { chunk: string; done: boolean }) => callback(data)
+    onStreamChunk: (
+      callback: (data: { chunk: string; done: boolean; error?: string }) => void
+    ) => {
+      const subscription = (
+        _event: any,
+        data: { chunk: string; done: boolean; error?: string }
+      ) => callback(data)
       ipcRenderer.on('ai:stream-chunk', subscription)
       return () => {
         ipcRenderer.removeListener('ai:stream-chunk', subscription)
       }
-    }
+    },
+    setOmniRouteKey: (key: string): Promise<{ success: boolean }> =>
+      ipcRenderer.invoke('ai:set-omniroute-key', key),
+    getOmniRouteKey: (): Promise<string> => ipcRenderer.invoke('ai:get-omniroute-key')
   },
   memory: {
     getConversations: (): Promise<any[]> => ipcRenderer.invoke('memory:get-conversations'),
-    saveConversation: (conv: any): Promise<void> => ipcRenderer.invoke('memory:save-conversation', conv),
-    deleteConversation: (id: string): Promise<void> => ipcRenderer.invoke('memory:delete-conversation', id),
+    saveConversation: (conv: any): Promise<void> =>
+      ipcRenderer.invoke('memory:save-conversation', conv),
+    deleteConversation: (id: string): Promise<void> =>
+      ipcRenderer.invoke('memory:delete-conversation', id),
     getMemories: (): Promise<any[]> => ipcRenderer.invoke('memory:get-memories'),
     saveMemory: (mem: any): Promise<void> => ipcRenderer.invoke('memory:save-memory', mem),
     deleteMemory: (id: string): Promise<void> => ipcRenderer.invoke('memory:delete-memory', id)
+  },
+  voice: {
+    listen: (timeoutSeconds?: number): Promise<VoiceListenResult> =>
+      ipcRenderer.invoke('tiyan:voice:listen', timeoutSeconds)
+  },
+  workspace: {
+    selectDirectory: (): Promise<string | null> =>
+      ipcRenderer.invoke('workspace:select-directory'),
+    setTargetDirectory: (
+      dirPath: string
+    ): Promise<{ success: boolean; path: string; error?: string }> =>
+      ipcRenderer.invoke('workspace:set-target-directory', dirPath),
+    getTargetDirectory: (): Promise<string> =>
+      ipcRenderer.invoke('workspace:get-target-directory'),
+    listFiles: (
+      subDir?: string
+    ): Promise<{ success: boolean; files: WorkspaceFile[]; error?: string }> =>
+      ipcRenderer.invoke('workspace:list-files', subDir),
+    readFile: (
+      relativePath: string
+    ): Promise<{ success: boolean; content?: string; error?: string }> =>
+      ipcRenderer.invoke('workspace:read-file', relativePath),
+    writeFile: (
+      relativePath: string,
+      content: string,
+      confirmed: boolean
+    ): Promise<{ success: boolean; error?: string }> =>
+      ipcRenderer.invoke('workspace:write-file', relativePath, content, confirmed),
+    runCommand: (
+      command: string,
+      confirmed: boolean
+    ): Promise<CommandResult> =>
+      ipcRenderer.invoke('workspace:run-command', command, confirmed)
+  },
+  tools: {
+    openUrl: (url: string): Promise<{ success: boolean; error?: string }> =>
+      ipcRenderer.invoke('tools:open-url', url),
+    launchApp: (appNameOrPath: string): Promise<{ success: boolean; error?: string }> =>
+      ipcRenderer.invoke('tools:launch-app', appNameOrPath),
+    readClipboard: (): Promise<string> => ipcRenderer.invoke('tools:read-clipboard'),
+    writeClipboard: (text: string): Promise<{ success: boolean }> =>
+      ipcRenderer.invoke('tools:write-clipboard', text)
   }
 }
 

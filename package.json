@@ -14,7 +14,8 @@
     "typecheck": "tsc --noEmit",
     "typecheck:main": "tsc --project tsconfig.main.json --noEmit",
     "typecheck:preload": "tsc --project tsconfig.preload.json --noEmit",
-    "typecheck:renderer": "tsc --project tsconfig.renderer.json --noEmit"
+    "typecheck:renderer": "tsc --project tsconfig.renderer.json --noEmit",
+    "dist:win": "npm run build && electron-builder --win"
   },
   "dependencies": {
     "framer-motion": "^11.3.31",
@@ -46,8 +47,27 @@
       "output": "release"
     },
     "win": {
-      "target": "nsis",
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
       "icon": "resources/icon.ico"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true
     },
     "files": [
       "out/**/*",

@@ -53,9 +53,13 @@ class MemoryService {
       }
 
       const fileBuffer = existsSync(wasmPath) ? readFileSync(wasmPath) : undefined
+      const wasmArrayBuffer = fileBuffer
+        ? (fileBuffer.buffer.slice(fileBuffer.byteOffset, fileBuffer.byteOffset + fileBuffer.byteLength) as ArrayBuffer)
+        : undefined
 
       initSqlJs({
-        wasmBinary: fileBuffer
+        wasmBinary: wasmArrayBuffer,
+        useOldExtensionFunctions: true
       }).then((SQL) => {
         let dbBuffer: Buffer | undefined = undefined
         if (existsSync(this.dbPath)) {

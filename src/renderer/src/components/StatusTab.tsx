@@ -1,6 +1,6 @@
 import React from 'react'
 import StatusIndicator from './StatusIndicator'
-import { SystemTelemetry } from '../../shared/types/dashboard'
+import { SystemTelemetry } from '@shared/types/dashboard'
 
 interface StatusTabProps {
   telemetry: SystemTelemetry

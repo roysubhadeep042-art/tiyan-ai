@@ -1,8 +1,54 @@
 import { app, BrowserWindow, shell, ipcMain } from 'electron'
 import { join } from 'path'
+import { existsSync, readFileSync } from 'fs'
 import { is } from '@electron-toolkit/utils'
 import { aiProviderManager } from './services/aiProvider'
 import { memoryService } from './services/memoryService'
+import { voiceService } from './services/voiceService'
+import { desktopTools } from './services/desktopTools'
+
+// ─── Environment Loader ───────────────────────────────────────────────────────
+function loadEnv(): void {
+  const envCandidates = [
+    join(process.cwd(), '.env'),
+    join(__dirname, '../../.env'),
+    'D:\\Tiyan\\.env'
+  ]
+
+  for (const envPath of envCandidates) {
+    if (existsSync(envPath)) {
+      try {
+        const content = readFileSync(envPath, 'utf-8')
+        for (const line of content.split('\n')) {
+          const trimmed = line.trim()
+          if (!trimmed || trimmed.startsWith('#')) continue
+          const eqIdx = trimmed.indexOf('=')
+          if (eqIdx !== -1) {
+            const key = trimmed.slice(0, eqIdx).trim()
+            let val = trimmed.slice(eqIdx + 1).trim()
+            if (
+              (val.startsWith('"') && val.endsWith('"')) ||
+              (val.startsWith("'") && val.endsWith("'"))
+            ) {
+              val = val.slice(1, -1).trim()
+            }
+            if (key) {
+              process.env[key] = val
+              if (key === 'OMNIROUTE_API_KEY') {
+                aiProviderManager.setApiKey(val)
+              }
+            }
+          }
+        }
+        break
+      } catch (err) {
+        console.warn('[Main] Failed reading env file:', envPath, err)
+      }
+    }
+  }
+}
+
+loadEnv()
 
 let mainWindow: BrowserWindow | null = null
 
@@ -18,7 +64,7 @@ function createWindow(): void {
     webPreferences: {
       contextIsolation: true,
       nodeIntegration: false,
-      sandbox: true,
+      sandbox: false, // required for robust preload IPC bridging
       preload: join(__dirname, '../preload/index.js'),
       disableBlinkFeatures: 'Auxclick'
     }
@@ -63,7 +109,7 @@ ipcMain.handle('window:maximize', () => {
 })
 ipcMain.handle('window:close', () => mainWindow?.close())
 
-// ─── IPC Handlers: System Info ──────────────────────────────────────────────
+// ─── IPC Handlers: System Info & Telemetry ───────────────────────────────────
 ipcMain.handle('system:info', () => ({
   platform: process.platform,
   arch: process.arch,
@@ -72,6 +118,10 @@ ipcMain.handle('system:info', () => ({
   chromiumVersion: process.versions.chrome
 }))
 
+ipcMain.handle('system:telemetry', async () => {
+  return await desktopTools.getSystemTelemetry()
+})
+
 // ─── IPC Handlers: AI Provider Manager ──────────────────────────────────────
 ipcMain.handle('ai:check-health', async () => {
   return await aiProviderManager.checkHealth()
@@ -79,6 +129,15 @@ ipcMain.handle('ai:check-health', async () => {
 
 ipcMain.handle('ai:list-models', async (_, provider: 'ollama' | 'omniroute') => {
   return await aiProviderManager.listModels(provider)
+})
+
+ipcMain.handle('ai:set-omniroute-key', (_, key: string) => {
+  aiProviderManager.setApiKey(key)
+  return { success: true }
+})
+
+ipcMain.handle('ai:get-omniroute-key', () => {
+  return aiProviderManager.getApiKey()
 })
 
 ipcMain.handle(
@@ -91,35 +150,48 @@ ipcMain.handle(
   ) => {
     const channel = 'ai:stream-chunk'
     try {
-      // Inject persistent memories as system prompt if available
+      // Inject persistent memories and active project workspace context
       const memories = memoryService.getMemories()
-      const memoryContext = memories.length > 0
-        ? `\n\nPersistent User Memories & Preferences:\n` + memories.map(m => `- [${m.category}] ${m.key}: ${m.value}`).join('\n')
+      const memoryContext =
+        memories.length > 0
+          ? `\n\nPersistent User Memories & Preferences:\n` +
+            memories.map((m) => `- [${m.category}] ${m.key}: ${m.value}`).join('\n')
+          : ''
+
+      const workspacePath = desktopTools.getTargetDirectory()
+      const workspaceContext = workspacePath
+        ? `\n\nActive Project Workspace: ${workspacePath}\nYou have access to workspace inspection and code tools. If modifying files or running commands, describe what you will do so the user can review and approve.`
         : ''
 
-      const enhancedMessages = messages.map(m => {
+      const enhancedMessages = messages.map((m) => {
         if (m.role === 'system') {
-          return { ...m, content: m.content + memoryContext }
+          return { ...m, content: m.content + memoryContext + workspaceContext }
         }
         return m
       })
 
-      if (!enhancedMessages.some(m => m.role === 'system')) {
+      if (!enhancedMessages.some((m) => m.role === 'system')) {
         enhancedMessages.unshift({
           role: 'system',
-          content: `You are TIYAN AI, a secure Windows 11 desktop assistant.${memoryContext}`
+          content: `You are TIYAN AI, a secure Windows 11 desktop companion and full-stack software engineer.${memoryContext}${workspaceContext}`
         })
       }
 
       await aiProviderManager.chatStream(provider, model, enhancedMessages, (chunk: string) => {
         event.sender.send(channel, { chunk, done: false })
       })
+
       event.sender.send(channel, { chunk: '', done: true })
       return { success: true }
     } catch (error: any) {
-      const errMsg = `\n[Error: ${error.message || error}]`
-      event.sender.send(channel, { chunk: errMsg, done: true })
-      return { success: false, error: error.message }
+      const errMsg = error.message || String(error)
+      // Send error chunk explicitly so the stream UI terminates and displays error
+      event.sender.send(channel, {
+        chunk: `\n\n⚠️ Error: ${errMsg}`,
+        done: true,
+        error: errMsg
+      })
+      return { success: false, error: errMsg }
     }
   }
 )
@@ -132,3 +204,58 @@ ipcMain.handle('memory:delete-conversation', (_, id) => memoryService.deleteConv
 ipcMain.handle('memory:get-memories', () => memoryService.getMemories())
 ipcMain.handle('memory:save-memory', (_, mem) => memoryService.saveMemory(mem))
 ipcMain.handle('memory:delete-memory', (_, id) => memoryService.deleteMemory(id))
+
+// ─── IPC Handlers: Push-to-Talk Speech Recognition (Windows System.Speech) ──
+ipcMain.handle('tiyan:voice:listen', async (_, timeoutSeconds?: number) => {
+  return await voiceService.listen(timeoutSeconds || 6)
+})
+
+// ─── IPC Handlers: Workspace Code Tools (AshuAITosh & Windows) ───────────────
+ipcMain.handle('workspace:select-directory', async () => {
+  return await desktopTools.selectDirectory(mainWindow)
+})
+
+ipcMain.handle('workspace:set-target-directory', async (_, dirPath: string) => {
+  return await desktopTools.setTargetDirectory(dirPath)
+})
+
+ipcMain.handle('workspace:get-target-directory', () => {
+  return desktopTools.getTargetDirectory()
+})
+
+ipcMain.handle('workspace:list-files', async (_, subDir?: string) => {
+  return await desktopTools.listFiles(subDir)
+})
+
+ipcMain.handle('workspace:read-file', async (_, relativePath: string) => {
+  return await desktopTools.readFile(relativePath)
+})
+
+ipcMain.handle(
+  'workspace:write-file',
+  async (_, relativePath: string, content: string, confirmed: boolean) => {
+    return await desktopTools.writeFile(relativePath, content, confirmed)
+  }
+)
+
+ipcMain.handle('workspace:run-command', async (_, command: string, confirmed: boolean) => {
+  return await desktopTools.runCommand(command, confirmed)
+})
+
+// ─── IPC Handlers: Safe Desktop Actions ─────────────────────────────────────
+ipcMain.handle('tools:open-url', async (_, url: string) => {
+  return await desktopTools.openUrl(url)
+})
+
+ipcMain.handle('tools:launch-app', async (_, appName: string) => {
+  return await desktopTools.launchApp(appName)
+})
+
+ipcMain.handle('tools:read-clipboard', () => {
+  return desktopTools.readClipboard()
+})
+
+ipcMain.handle('tools:write-clipboard', (_, text: string) => {
+  desktopTools.writeClipboard(text)
+  return { success: true }
+})

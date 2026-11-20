@@ -24,9 +24,15 @@ export default function Header({
   ollamaStatus,
   omniRouteStatus
 }: HeaderProps): React.JSX.Element {
-  const minimize = (): void => window.tiyan.window.minimize()
-  const maximize = (): void => window.tiyan.window.maximize()
-  const close = (): void => window.tiyan.window.close()
+  const minimize = (): void => {
+    window.tiyan.window.minimize()
+  }
+  const maximize = (): void => {
+    window.tiyan.window.maximize()
+  }
+  const close = (): void => {
+    window.tiyan.window.close()
+  }
 
   return (
     <div

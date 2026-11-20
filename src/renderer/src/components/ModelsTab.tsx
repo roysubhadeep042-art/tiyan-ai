@@ -1,6 +1,6 @@
 import React, { useState } from 'react'
 import { motion } from 'framer-motion'
-import { AppSettings } from '../../shared/types/dashboard'
+import { AppSettings } from '@shared/types/dashboard'
 
 interface ModelsTabProps {
   settings: AppSettings

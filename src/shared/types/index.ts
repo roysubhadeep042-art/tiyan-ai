@@ -1,5 +1,16 @@
 // ─── Shared types used by both main and renderer processes ───────────────────
 
+import {
+  AppSettings,
+  Conversation,
+  MemoryItem,
+  SystemTelemetry,
+  WorkspaceFile,
+  CommandResult
+} from './dashboard'
+
+export * from './dashboard'
+
 export interface SystemInfo {
   platform: string
   arch: string
@@ -13,6 +24,12 @@ export interface HealthStatus {
   omniRoute: 'online' | 'offline'
 }
 
+export interface VoiceListenResult {
+  success: boolean
+  text?: string
+  error?: string
+}
+
 export interface TiyanAPI {
   window: {
     minimize: () => Promise<void>
@@ -21,6 +38,7 @@ export interface TiyanAPI {
   }
   system: {
     getInfo: () => Promise<SystemInfo>
+    getTelemetry: () => Promise<SystemTelemetry>
   }
   ai: {
     checkHealth: () => Promise<HealthStatus>
@@ -30,7 +48,42 @@ export interface TiyanAPI {
       model: string,
       messages: Array<{ role: 'user' | 'assistant' | 'system'; content: string }>
     ) => Promise<{ success: boolean; error?: string }>
-    onStreamChunk: (callback: (data: { chunk: string; done: boolean }) => void) => () => void
+    onStreamChunk: (callback: (data: { chunk: string; done: boolean; error?: string }) => void) => () => void
+    setOmniRouteKey: (key: string) => Promise<{ success: boolean }>
+    getOmniRouteKey: () => Promise<string>
+  }
+  memory: {
+    getConversations: () => Promise<Conversation[]>
+    saveConversation: (conv: Conversation) => Promise<void>
+    deleteConversation: (id: string) => Promise<void>
+    getMemories: () => Promise<MemoryItem[]>
+    saveMemory: (mem: MemoryItem) => Promise<void>
+    deleteMemory: (id: string) => Promise<void>
+  }
+  voice: {
+    listen: (timeoutSeconds?: number) => Promise<VoiceListenResult>
+  }
+  workspace: {
+    selectDirectory: () => Promise<string | null>
+    setTargetDirectory: (dirPath: string) => Promise<{ success: boolean; path: string; error?: string }>
+    getTargetDirectory: () => Promise<string>
+    listFiles: (subDir?: string) => Promise<{ success: boolean; files: WorkspaceFile[]; error?: string }>
+    readFile: (relativePath: string) => Promise<{ success: boolean; content?: string; error?: string }>
+    writeFile: (
+      relativePath: string,
+      content: string,
+      confirmed: boolean
+    ) => Promise<{ success: boolean; error?: string }>
+    runCommand: (
+      command: string,
+      confirmed: boolean
+    ) => Promise<CommandResult>
+  }
+  tools: {
+    openUrl: (url: string) => Promise<{ success: boolean; error?: string }>
+    launchApp: (appNameOrPath: string) => Promise<{ success: boolean; error?: string }>
+    readClipboard: () => Promise<string>
+    writeClipboard: (text: string) => Promise<{ success: boolean }>
   }
 }
 

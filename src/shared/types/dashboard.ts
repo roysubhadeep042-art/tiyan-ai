@@ -4,6 +4,7 @@ export interface Message {
   content: string
   timestamp: string
   model?: string
+  isError?: boolean
 }
 
 export interface Conversation {
@@ -35,9 +36,36 @@ export interface AppSettings {
   activeProvider: 'ollama' | 'omniroute'
   ollamaModel: string
   omniRouteModel: string
-  voiceEngine: 'whisper' | 'browser'
+  omniRouteApiKey?: string
+  targetProjectPath?: string
+  voiceEngine: 'whisper' | 'system-speech' | 'browser'
   ttsEngine: 'piper' | 'web-speech'
   voiceSpeed: number
   autoSpeak: boolean
   soundEffects: boolean
+}
+
+export interface WorkspaceFile {
+  name: string
+  relativePath: string
+  isDirectory: boolean
+  size: number
+}
+
+export interface CommandResult {
+  success: boolean
+  stdout?: string
+  stderr?: string
+  error?: string
+}
+
+export interface ToolConfirmationRequest {
+  id: string
+  type: 'write_file' | 'run_command'
+  title: string
+  target: string
+  preview?: string
+  command?: string
+  relativePath?: string
+  timestamp: string
 }

@@ -3,7 +3,7 @@ import { motion } from 'framer-motion'
 import OrbVisualizer from './OrbVisualizer'
 import Waveform from './Waveform'
 import StatusIndicator from './StatusIndicator'
-import { SystemTelemetry, AppSettings } from '../../shared/types/dashboard'
+import { SystemTelemetry, AppSettings } from '@shared/types/dashboard'
 
 interface DashboardTabProps {
   telemetry: SystemTelemetry
@@ -23,51 +23,31 @@ export default function DashboardTab({
   const [speechStatus, setSpeechStatus] = useState<string | null>(null)
   const [isSpeaking, setIsSpeaking] = useState(false)
 
-  // Web Speech API STT (Push-to-Talk)
-  const handlePushToTalk = (): void => {
+  // Native Offline Windows Push-to-Talk Speech Recognition
+  const handlePushToTalk = async (): Promise<void> => {
     if (voiceActive) {
       setVoiceActive(false)
       setSpeechStatus(null)
       return
     }
 
-    const SpeechRecognition = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition
-    if (!SpeechRecognition) {
-      setSpeechStatus('Speech recognition not supported in this browser window.')
-      return
-    }
-
-    const recognition = new SpeechRecognition()
-    recognition.lang = 'en-US'
-    recognition.interimResults = false
-    recognition.maxAlternatives = 1
-
-    recognition.onstart = () => {
-      setVoiceActive(true)
-      setSpeechStatus('Listening... Speak now.')
-    }
-
-    recognition.onresult = (event: any) => {
-      const transcript = event.results[0][0].transcript
-      setQuickInput(transcript)
-      setVoiceActive(false)
-      setSpeechStatus(`Heard: "${transcript}"`)
-    }
-
-    recognition.onerror = (event: any) => {
-      setSpeechStatus(`Speech error: ${event.error}`)
-      setVoiceActive(false)
-    }
-
-    recognition.onend = () => {
-      setVoiceActive(false)
-    }
+    setVoiceActive(true)
+    setSpeechStatus('🎙️ Listening via Windows Speech Engine (6s)... Speak now.')
 
     try {
-      recognition.start()
-    } catch (err: any) {
-      setSpeechStatus(`Error starting mic: ${err.message}`)
+      const res = await window.tiyan.voice.listen(6)
       setVoiceActive(false)
+      if (res.success && res.text) {
+        setQuickInput(res.text)
+        setSpeechStatus(`Heard: "${res.text}"`)
+      } else if (res.error) {
+        setSpeechStatus(`Voice: ${res.error}`)
+      } else {
+        setSpeechStatus('No speech recognized. Try speaking closer to your mic.')
+      }
+    } catch (err: any) {
+      setVoiceActive(false)
+      setSpeechStatus(`Microphone error: ${err.message || err}`)
     }
   }
 
@@ -99,7 +79,7 @@ export default function DashboardTab({
                 ACTIVE PROVIDER: {settings.activeProvider.toUpperCase()}
               </span>
               <h2 className="text-xl font-bold text-slate-100 mt-2">TIYAN AI Companion</h2>
-              <p className="text-xs text-slate-400">Ready to assist with code, desktop automation, and queries.</p>
+              <p className="text-xs text-slate-400">Offline speech recognition, code workspace tools, and dual AI engines.</p>
             </div>
             <div className="flex items-center gap-2">
               <Waveform active={voiceActive || isSpeaking} />
@@ -139,7 +119,7 @@ export default function DashboardTab({
                 whileHover={{ scale: 1.02 }}
                 whileTap={{ scale: 0.98 }}
               >
-                <span>{voiceActive ? '🎙️ Listening... (Click to Stop)' : '🎙️ Push-to-Talk (Microphone)'}</span>
+                <span>{voiceActive ? '🎙️ Listening via Windows Speech...' : '🎙️ Push-to-Talk (Offline Mic)'}</span>
               </motion.button>
             </div>
 
@@ -149,7 +129,7 @@ export default function DashboardTab({
                 type="text"
                 value={quickInput}
                 onChange={(e) => setQuickInput(e.target.value)}
-                placeholder="Ask Tiyan anything or type a prompt..."
+                placeholder="Ask Tiyan anything or speak via push-to-talk..."
                 className="flex-1 bg-navy-900 border border-navy-700 rounded-xl px-4 py-2.5 text-sm text-slate-200 placeholder-slate-500 focus:outline-none focus:border-cyan-500 transition-colors"
               />
               <button
@@ -175,7 +155,7 @@ export default function DashboardTab({
                 <span className="text-[11px] text-slate-400">CPU Usage</span>
                 <div className="flex items-baseline justify-between">
                   <span className="text-lg font-mono font-bold text-slate-100">{telemetry.cpuUsage}%</span>
-                  <span className="text-[10px] text-emerald-400 font-mono">Normal</span>
+                  <span className="text-[10px] text-emerald-400 font-mono">Live</span>
                 </div>
                 <div className="w-full bg-navy-800 h-1.5 rounded-full overflow-hidden mt-1">
                   <div className="bg-cyan-400 h-full rounded-full" style={{ width: `${telemetry.cpuUsage}%` }} />
@@ -186,7 +166,7 @@ export default function DashboardTab({
                 <span className="text-[11px] text-slate-400">RAM ({telemetry.ramTotal})</span>
                 <div className="flex items-baseline justify-between">
                   <span className="text-lg font-mono font-bold text-slate-100">{telemetry.ramUsage}%</span>
-                  <span className="text-[10px] text-cyan-400 font-mono">8 GB</span>
+                  <span className="text-[10px] text-cyan-400 font-mono">In Use</span>
                 </div>
                 <div className="w-full bg-navy-800 h-1.5 rounded-full overflow-hidden mt-1">
                   <div className="bg-blue-500 h-full rounded-full" style={{ width: `${telemetry.ramUsage}%` }} />
@@ -200,7 +180,7 @@ export default function DashboardTab({
                 <StatusIndicator label={telemetry.ollamaStatus} status={telemetry.ollamaStatus === 'online' ? 'ok' : 'error'} />
               </div>
               <div className="flex items-center justify-between text-xs">
-                <span className="text-slate-400">OmniRoute (Cloud :20128)</span>
+                <span className="text-slate-400">OmniRoute (Port :20128)</span>
                 <StatusIndicator label={telemetry.omniRouteStatus} status={telemetry.omniRouteStatus === 'online' ? 'ok' : 'error'} />
               </div>
             </div>
@@ -216,8 +196,8 @@ export default function DashboardTab({
               >
                 <span className="text-lg">💬</span>
                 <div>
-                  <div className="text-xs font-semibold text-slate-200 group-hover:text-cyan-300">AI Chat</div>
-                  <div className="text-[10px] text-slate-500">Prompt models</div>
+                  <div className="text-xs font-semibold text-slate-200 group-hover:text-cyan-300">AI Chat &amp; Tools</div>
+                  <div className="text-[10px] text-slate-500">AshuAITosh workspace</div>
                 </div>
               </button>
 
@@ -228,7 +208,7 @@ export default function DashboardTab({
                 <span className="text-lg">🧠</span>
                 <div>
                   <div className="text-xs font-semibold text-slate-200 group-hover:text-cyan-300">Models</div>
-                  <div className="text-[10px] text-slate-500">Switch engine</div>
+                  <div className="text-[10px] text-slate-500">Switch engines</div>
                 </div>
               </button>
 
@@ -250,7 +230,7 @@ export default function DashboardTab({
                 <span className="text-lg">⚙️</span>
                 <div>
                   <div className="text-xs font-semibold text-slate-200 group-hover:text-cyan-300">Settings</div>
-                  <div className="text-[10px] text-slate-500">Preferences</div>
+                  <div className="text-[10px] text-slate-500">OmniRoute key &amp; paths</div>
                 </div>
               </button>
             </div>

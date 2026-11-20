@@ -1,6 +1,6 @@
 import React, { useState } from 'react'
 import { motion } from 'framer-motion'
-import { Conversation } from '../../shared/types/dashboard'
+import { Conversation } from '@shared/types/dashboard'
 
 interface HistoryTabProps {
   conversations: Conversation[]

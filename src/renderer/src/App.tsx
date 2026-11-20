@@ -13,12 +13,12 @@ import {
   MemoryItem,
   SystemTelemetry,
   AppSettings
-} from '../../shared/types/dashboard'
+} from '@shared/types/dashboard'
 
 export default function App(): React.JSX.Element {
   const [activeTab, setActiveTab] = useState('dashboard')
 
-  // Telemetry state
+  // Real system telemetry state
   const [telemetry, setTelemetry] = useState<SystemTelemetry>({
     cpuUsage: 14,
     ramUsage: 48,
@@ -28,20 +28,28 @@ export default function App(): React.JSX.Element {
   })
 
   useEffect(() => {
-    const checkHealth = async (): Promise<void> => {
+    const fetchTelemetry = async (): Promise<void> => {
       try {
-        const health = await window.tiyan.ai.checkHealth()
-        setTelemetry((prev) => ({
-          ...prev,
-          ollamaStatus: health.ollama,
-          omniRouteStatus: health.omniRoute
-        }))
+        const data = await window.tiyan.system.getTelemetry()
+        if (data) {
+          setTelemetry(data)
+        }
       } catch {
-        // ignore
+        // Fallback to basic health check if telemetry fails
+        try {
+          const health = await window.tiyan.ai.checkHealth()
+          setTelemetry((prev) => ({
+            ...prev,
+            ollamaStatus: health.ollama,
+            omniRouteStatus: health.omniRoute
+          }))
+        } catch {
+          // ignore
+        }
       }
     }
-    checkHealth()
-    const interval = setInterval(checkHealth, 10000)
+    fetchTelemetry()
+    const interval = setInterval(fetchTelemetry, 6000)
     return () => clearInterval(interval)
   }, [])
 
@@ -51,8 +59,8 @@ export default function App(): React.JSX.Element {
     activeProvider: 'omniroute',
     ollamaModel: 'qwen2.5-coder:3b',
     omniRouteModel: 'tiyan-coding',
-    voiceEngine: 'whisper',
-    ttsEngine: 'piper',
+    voiceEngine: 'system-speech',
+    ttsEngine: 'web-speech',
     voiceSpeed: 1.0,
     autoSpeak: false,
     soundEffects: true
@@ -83,7 +91,7 @@ export default function App(): React.JSX.Element {
               {
                 id: 'm1',
                 role: 'assistant',
-                content: 'Hello! Tiyan is online. How may I assist you?',
+                content: 'Hello! Tiyan is online. OmniRoute and Ollama AI providers are configured, and AshuAITosh workspace tools are ready. How may I assist you today?',
                 timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
                 model: 'tiyan-coding'
               }
@@ -96,6 +104,12 @@ export default function App(): React.JSX.Element {
         const dbMems = await window.tiyan.memory.getMemories()
         if (dbMems && dbMems.length > 0) {
           setMemories(dbMems)
+          // Extract saved API key if present
+          const savedKey = dbMems.find((m: MemoryItem) => m.key === 'omniroute_api_key')
+          if (savedKey && savedKey.value) {
+            setSettings((prev) => ({ ...prev, omniRouteApiKey: savedKey.value }))
+            window.tiyan.ai.setOmniRouteKey(savedKey.value)
+          }
         } else {
           const defaultMems: MemoryItem[] = [
             {
@@ -111,12 +125,25 @@ export default function App(): React.JSX.Element {
               key: 'environment_specs',
               value: 'Windows 11, 8 GB RAM, Intel Celeron N3350',
               updatedAt: 'Persisted'
+            },
+            {
+              id: '3',
+              category: 'preference',
+              key: 'target_project',
+              value: 'AshuAITosh (React/Vite)',
+              updatedAt: 'Persisted'
             }
           ]
           for (const m of defaultMems) {
             await window.tiyan.memory.saveMemory(m)
           }
           setMemories(defaultMems)
+        }
+
+        // Also fetch active key from main process (.env)
+        const envKey = await window.tiyan.ai.getOmniRouteKey()
+        if (envKey) {
+          setSettings((prev) => ({ ...prev, omniRouteApiKey: envKey }))
         }
       } catch (err) {
         console.error('[App] Load persisted data error:', err)

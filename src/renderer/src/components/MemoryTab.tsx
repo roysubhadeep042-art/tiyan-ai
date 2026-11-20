@@ -1,6 +1,6 @@
 import React, { useState } from 'react'
 import { motion } from 'framer-motion'
-import { MemoryItem } from '../../shared/types/dashboard'
+import { MemoryItem } from '@shared/types/dashboard'
 
 interface MemoryTabProps {
   memories: MemoryItem[]
