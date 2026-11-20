@@ -12,14 +12,13 @@ import {
   Conversation,
   MemoryItem,
   SystemTelemetry,
-  AppSettings,
-  Message
+  AppSettings
 } from '../../shared/types/dashboard'
 
 export default function App(): React.JSX.Element {
   const [activeTab, setActiveTab] = useState('dashboard')
 
-  // Telemetry state with real health checking
+  // Telemetry state
   const [telemetry, setTelemetry] = useState<SystemTelemetry>({
     cpuUsage: 14,
     ramUsage: 48,
@@ -28,7 +27,6 @@ export default function App(): React.JSX.Element {
     omniRouteStatus: 'online'
   })
 
-  // Poll real health status on mount and periodically
   useEffect(() => {
     const checkHealth = async (): Promise<void> => {
       try {
@@ -39,7 +37,7 @@ export default function App(): React.JSX.Element {
           omniRouteStatus: health.omniRoute
         }))
       } catch {
-        // ignore network error during check
+        // ignore
       }
     }
     checkHealth()
@@ -60,59 +58,88 @@ export default function App(): React.JSX.Element {
     soundEffects: true
   })
 
-  // Conversations state
-  const [conversations, setConversations] = useState<Conversation[]>([
-    {
-      id: '1',
-      title: 'TIYAN AI Assistant Session',
-      model: 'tiyan-coding',
-      updatedAt: 'Just now',
-      messages: [
-        {
-          id: 'm1',
-          role: 'assistant',
-          content: 'Hello! Tiyan is online. How may I assist you?',
-          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-          model: 'tiyan-coding'
+  // Conversations loaded from SQLite memory service
+  const [conversations, setConversations] = useState<Conversation[]>([])
+  const [currentConversationId, setCurrentConversationId] = useState<string>('1')
+
+  // Memories loaded from SQLite memory service
+  const [memories, setMemories] = useState<MemoryItem[]>([])
+
+  useEffect(() => {
+    const loadPersistedData = async (): Promise<void> => {
+      try {
+        const dbConvs = await window.tiyan.memory.getConversations()
+        if (dbConvs && dbConvs.length > 0) {
+          setConversations(dbConvs)
+          setCurrentConversationId(dbConvs[0].id)
+        } else {
+          // Default initial conversation
+          const initialConv: Conversation = {
+            id: '1',
+            title: 'TIYAN AI Assistant Session',
+            model: 'tiyan-coding',
+            updatedAt: 'Just now',
+            messages: [
+              {
+                id: 'm1',
+                role: 'assistant',
+                content: 'Hello! Tiyan is online. How may I assist you?',
+                timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+                model: 'tiyan-coding'
+              }
+            ]
+          }
+          setConversations([initialConv])
+          window.tiyan.memory.saveConversation(initialConv)
         }
-      ]
-    }
-  ])
 
-  const [currentConversationId, setCurrentConversationId] = useState('1')
-
-  // Memories state
-  const [memories, setMemories] = useState<MemoryItem[]>([
-    {
-      id: '1',
-      category: 'preference',
-      key: 'preferred_language',
-      value: 'TypeScript and React with Tailwind CSS',
-      updatedAt: 'Recently'
-    },
-    {
-      id: '2',
-      category: 'fact',
-      key: 'environment_specs',
-      value: 'Windows 11, 8 GB RAM, Intel Celeron N3350',
-      updatedAt: 'Recently'
-    },
-    {
-      id: '3',
-      category: 'instruction',
-      key: 'coding_rule',
-      value: 'Always test every feature and maintain Git commits after milestones.',
-      updatedAt: 'Recently'
+        const dbMems = await window.tiyan.memory.getMemories()
+        if (dbMems && dbMems.length > 0) {
+          setMemories(dbMems)
+        } else {
+          const defaultMems: MemoryItem[] = [
+            {
+              id: '1',
+              category: 'preference',
+              key: 'preferred_language',
+              value: 'TypeScript and React with Tailwind CSS',
+              updatedAt: 'Persisted'
+            },
+            {
+              id: '2',
+              category: 'fact',
+              key: 'environment_specs',
+              value: 'Windows 11, 8 GB RAM, Intel Celeron N3350',
+              updatedAt: 'Persisted'
+            }
+          ]
+          for (const m of defaultMems) {
+            await window.tiyan.memory.saveMemory(m)
+          }
+          setMemories(defaultMems)
+        }
+      } catch (err) {
+        console.error('[App] Load persisted data error:', err)
+      }
     }
-  ])
+    loadPersistedData()
+  }, [])
 
   const currentConversation =
-    conversations.find((c) => c.id === currentConversationId) || conversations[0]
+    conversations.find((c) => c.id === currentConversationId) ||
+    conversations[0] || {
+      id: '1',
+      title: 'New Session',
+      model: 'tiyan-coding',
+      updatedAt: 'Just now',
+      messages: []
+    }
 
   const handleUpdateConversation = (updatedConv: Conversation): void => {
     setConversations(
       conversations.map((c) => (c.id === updatedConv.id ? updatedConv : c))
     )
+    window.tiyan.memory.saveConversation(updatedConv)
   }
 
   const handleNewConversation = (): void => {
@@ -125,8 +152,10 @@ export default function App(): React.JSX.Element {
       updatedAt: 'Just now',
       messages: []
     }
-    setConversations([newConv, ...conversations])
+    const updated = [newConv, ...conversations]
+    setConversations(updated)
     setCurrentConversationId(newConv.id)
+    window.tiyan.memory.saveConversation(newConv)
     setActiveTab('chat')
   }
 
@@ -147,12 +176,15 @@ export default function App(): React.JSX.Element {
         }
       ]
     }
-    setConversations([newConv, ...conversations])
+    const updated = [newConv, ...conversations]
+    setConversations(updated)
     setCurrentConversationId(newConv.id)
+    window.tiyan.memory.saveConversation(newConv)
     setActiveTab('chat')
   }
 
   const handleDeleteConversation = (id: string): void => {
+    window.tiyan.memory.deleteConversation(id)
     const remaining = conversations.filter((c) => c.id !== id)
     if (remaining.length === 0) {
       handleNewConversation()
@@ -165,10 +197,12 @@ export default function App(): React.JSX.Element {
   }
 
   const handleAddMemory = (mem: MemoryItem): void => {
+    window.tiyan.memory.saveMemory(mem)
     setMemories([mem, ...memories])
   }
 
   const handleDeleteMemory = (id: string): void => {
+    window.tiyan.memory.deleteMemory(id)
     setMemories(memories.filter((m) => m.id !== id))
   }
 
@@ -195,6 +229,7 @@ export default function App(): React.JSX.Element {
             currentConversation={currentConversation}
             onUpdateConversation={handleUpdateConversation}
             settings={settings}
+            onUpdateSettings={setSettings}
           />
         )}
         {activeTab === 'history' && (

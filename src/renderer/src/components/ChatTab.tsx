@@ -6,18 +6,43 @@ interface ChatTabProps {
   currentConversation: Conversation
   onUpdateConversation: (conv: Conversation) => void
   settings: AppSettings
+  onUpdateSettings: (settings: AppSettings) => void
 }
 
 export default function ChatTab({
   currentConversation,
   onUpdateConversation,
-  settings
+  settings,
+  onUpdateSettings
 }: ChatTabProps): React.JSX.Element {
   const [inputMessage, setInputMessage] = useState('')
   const [isGenerating, setIsGenerating] = useState(false)
 
   const activeModel =
     settings.activeProvider === 'ollama' ? settings.ollamaModel : settings.omniRouteModel
+
+  const handleProviderSwitch = (provider: 'ollama' | 'omniroute'): void => {
+    const newModel = provider === 'ollama' ? settings.ollamaModel : settings.omniRouteModel
+    onUpdateSettings({ ...settings, activeProvider: provider })
+    onUpdateConversation({
+      ...currentConversation,
+      model: newModel,
+      updatedAt: 'Just now'
+    })
+  }
+
+  const handleModelChange = (model: string): void => {
+    if (settings.activeProvider === 'ollama') {
+      onUpdateSettings({ ...settings, ollamaModel: model })
+    } else {
+      onUpdateSettings({ ...settings, omniRouteModel: model })
+    }
+    onUpdateConversation({
+      ...currentConversation,
+      model,
+      updatedAt: 'Just now'
+    })
+  }
 
   const handleSend = async (e: React.FormEvent): Promise<void> => {
     e.preventDefault()
@@ -31,17 +56,18 @@ export default function ChatTab({
     }
 
     const updatedMessages = [...currentConversation.messages, userMsg]
-    onUpdateConversation({
+    const updatedConv = {
       ...currentConversation,
       messages: updatedMessages,
       model: activeModel,
       updatedAt: 'Just now'
-    })
+    }
+    onUpdateConversation(updatedConv)
+    window.tiyan.memory.saveConversation(updatedConv)
 
     setInputMessage('')
     setIsGenerating(true)
 
-    // Create placeholder assistant message for streaming
     const assistantMsgId = (Date.now() + 1).toString()
     const assistantMsg: Message = {
       id: assistantMsgId,
@@ -52,30 +78,32 @@ export default function ChatTab({
     }
 
     const messagesWithPlaceholder = [...updatedMessages, assistantMsg]
-    onUpdateConversation({
+    const placeholderConv = {
       ...currentConversation,
       messages: messagesWithPlaceholder,
       model: activeModel,
       updatedAt: 'Just now'
-    })
+    }
+    onUpdateConversation(placeholderConv)
 
-    // Subscribe to IPC stream chunks
     const cleanup = window.tiyan.ai.onStreamChunk(({ chunk, done }) => {
-      onUpdateConversation({
+      const finalMessages = messagesWithPlaceholder.map((m) =>
+        m.id === assistantMsgId ? { ...m, content: m.content + chunk } : m
+      )
+      const finalConv = {
         ...currentConversation,
-        messages: messagesWithPlaceholder.map((m) =>
-          m.id === assistantMsgId ? { ...m, content: m.content + chunk } : m
-        ),
+        messages: finalMessages,
         updatedAt: 'Just now'
-      })
+      }
+      onUpdateConversation(finalConv)
 
       if (done) {
         setIsGenerating(false)
+        window.tiyan.memory.saveConversation(finalConv)
         cleanup()
       }
     })
 
-    // Format messages for backend
     const apiMessages = updatedMessages.map((m) => ({
       role: m.role,
       content: m.content
@@ -88,7 +116,6 @@ export default function ChatTab({
         apiMessages
       )
       if (!res.success) {
-        // Error handled via chunk
         setIsGenerating(false)
         cleanup()
       }
@@ -100,8 +127,8 @@ export default function ChatTab({
 
   return (
     <div className="flex-1 flex flex-col h-full overflow-hidden bg-navy-900">
-      {/* Chat Header */}
-      <div className="px-6 py-3.5 bg-navy-800/80 border-b border-navy-700 flex items-center justify-between flex-shrink-0">
+      {/* Chat Header with Quick Provider/Model Switcher */}
+      <div className="px-6 py-3 bg-navy-800/80 border-b border-navy-700 flex items-center justify-between flex-wrap gap-3 flex-shrink-0">
         <div className="flex items-center gap-3">
           <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-cyan-500 to-blue-600 flex items-center justify-center shadow-md">
             <span>⚡</span>
@@ -109,15 +136,54 @@ export default function ChatTab({
           <div>
             <h3 className="text-xs font-bold text-slate-100">{currentConversation.title}</h3>
             <p className="text-[10px] text-cyan-400 font-mono">
-              Provider: {settings.activeProvider.toUpperCase()} · Model: {activeModel}
+              Active: {settings.activeProvider.toUpperCase()} · {activeModel}
             </p>
           </div>
         </div>
 
+        {/* Quick Header Toggle */}
         <div className="flex items-center gap-2">
-          <span className="text-[11px] font-mono text-slate-400 bg-navy-900 px-3 py-1 rounded-lg border border-navy-700">
-            {currentConversation.messages.length} messages
-          </span>
+          <div className="flex bg-navy-900 rounded-lg p-0.5 border border-navy-700">
+            <button
+              onClick={() => handleProviderSwitch('omniroute')}
+              className={`px-2.5 py-1 rounded text-[11px] font-semibold transition-colors ${
+                settings.activeProvider === 'omniroute'
+                  ? 'bg-cyan-500 text-white'
+                  : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              OmniRoute
+            </button>
+            <button
+              onClick={() => handleProviderSwitch('ollama')}
+              className={`px-2.5 py-1 rounded text-[11px] font-semibold transition-colors ${
+                settings.activeProvider === 'ollama'
+                  ? 'bg-cyan-500 text-white'
+                  : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              Ollama
+            </button>
+          </div>
+
+          <select
+            value={activeModel}
+            onChange={(e) => handleModelChange(e.target.value)}
+            className="bg-navy-900 border border-navy-700 rounded-lg px-2.5 py-1 text-[11px] font-mono text-cyan-300 focus:outline-none focus:border-cyan-500"
+          >
+            {settings.activeProvider === 'omniroute' ? (
+              <>
+                <option value="tiyan-coding">tiyan-coding</option>
+                <option value="claude-sonnet-4-6">claude-sonnet-4-6</option>
+                <option value="multiengine">multiengine</option>
+              </>
+            ) : (
+              <>
+                <option value="qwen2.5-coder:3b">qwen2.5-coder:3b</option>
+                <option value="llama3:8b">llama3:8b</option>
+              </>
+            )}
+          </select>
         </div>
       </div>
 

@@ -22,16 +22,15 @@ export default function HistoryTab({
   const filtered = conversations.filter(
     (c) =>
       c.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      c.messages.some((m) => m.content.toLowerCase().includes(searchQuery.toLowerCase()))
+      (c.messages && c.messages.some((m) => m.content.toLowerCase().includes(searchQuery.toLowerCase())))
   )
 
   return (
     <div className="flex-1 flex flex-col p-6 overflow-y-auto gap-6 bg-navy-900">
-      {/* Header bar */}
       <div className="flex items-center justify-between flex-wrap gap-4">
         <div>
-          <h2 className="text-xl font-bold text-slate-100">Conversation History</h2>
-          <p className="text-xs text-slate-400">Browse, search, and manage your past AI sessions.</p>
+          <h2 className="text-xl font-bold text-slate-100">Conversation History (SQLite Persisted)</h2>
+          <p className="text-xs text-slate-400">Browse, search, and manage your past AI sessions stored in SQLite.</p>
         </div>
         <button
           onClick={onNewConversation}
@@ -41,7 +40,6 @@ export default function HistoryTab({
         </button>
       </div>
 
-      {/* Search Bar */}
       <div className="relative">
         <input
           type="text"
@@ -53,7 +51,6 @@ export default function HistoryTab({
         <span className="absolute right-4 top-3.5 text-slate-500 text-sm">🔍</span>
       </div>
 
-      {/* List */}
       <div className="flex flex-col gap-3">
         {filtered.length === 0 ? (
           <div className="text-center py-12 text-slate-500 text-sm">
@@ -62,6 +59,7 @@ export default function HistoryTab({
         ) : (
           filtered.map((conv) => {
             const isActive = conv.id === currentConversationId
+            const msgCount = conv.messages ? conv.messages.length : 0
             return (
               <motion.div
                 key={conv.id}
@@ -88,7 +86,7 @@ export default function HistoryTab({
                       )}
                     </div>
                     <div className="flex items-center gap-3 text-xs text-slate-500 font-mono">
-                      <span>{conv.messages.length} messages</span>
+                      <span>{msgCount} messages</span>
                       <span>•</span>
                       <span>{conv.model}</span>
                       <span>•</span>

@@ -47,8 +47,8 @@ export default function MemoryTab({
     <div className="flex-1 flex flex-col p-6 overflow-y-auto gap-6 bg-navy-900">
       <div className="flex items-center justify-between flex-wrap gap-4">
         <div>
-          <h2 className="text-xl font-bold text-slate-100">Persistent Memory Management</h2>
-          <p className="text-xs text-slate-400">Inspect, search, and manage stored preferences, instructions, and facts.</p>
+          <h2 className="text-xl font-bold text-slate-100">Persistent Memory (SQLite Injector)</h2>
+          <p className="text-xs text-slate-400">Stored memories are automatically injected into the AI system prompt.</p>
         </div>
         <button
           onClick={() => setShowAddModal(true)}
@@ -58,7 +58,6 @@ export default function MemoryTab({
         </button>
       </div>
 
-      {/* Search Bar */}
       <div className="relative">
         <input
           type="text"
@@ -70,7 +69,6 @@ export default function MemoryTab({
         <span className="absolute right-4 top-3.5 text-slate-500 text-sm">🔍</span>
       </div>
 
-      {/* Add Memory Modal / Form */}
       {showAddModal && (
         <motion.div
           initial={{ opacity: 0, y: -10 }}
@@ -78,7 +76,7 @@ export default function MemoryTab({
           className="bg-navy-800 border border-cyan-500/50 rounded-2xl p-5 flex flex-col gap-4 shadow-xl shadow-cyan-500/10"
         >
           <div className="flex items-center justify-between">
-            <h3 className="text-xs font-semibold uppercase tracking-wider text-cyan-400">Add New Memory Entry</h3>
+            <h3 className="text-xs font-semibold uppercase tracking-wider text-cyan-400">Add New Persistent Memory</h3>
             <button
               onClick={() => setShowAddModal(false)}
               className="text-slate-400 hover:text-slate-200 text-xs"
@@ -94,7 +92,7 @@ export default function MemoryTab({
                   type="text"
                   value={newKey}
                   onChange={(e) => setNewKey(e.target.value)}
-                  placeholder="e.g. user_preferred_language"
+                  placeholder="e.g. preferred_stack"
                   className="bg-navy-900 border border-navy-700 rounded-xl px-3.5 py-2.5 text-sm text-slate-200 focus:outline-none focus:border-cyan-500"
                 />
               </div>
@@ -117,7 +115,7 @@ export default function MemoryTab({
               <textarea
                 value={newValue}
                 onChange={(e) => setNewValue(e.target.value)}
-                placeholder="e.g. TypeScript and React with Tailwind CSS"
+                placeholder="e.g. Electron + React + TypeScript + Tailwind"
                 rows={2}
                 className="bg-navy-900 border border-navy-700 rounded-xl px-3.5 py-2.5 text-sm text-slate-200 focus:outline-none focus:border-cyan-500"
               />
@@ -141,7 +139,6 @@ export default function MemoryTab({
         </motion.div>
       )}
 
-      {/* Memory List */}
       <div className="flex flex-col gap-3">
         {filtered.length === 0 ? (
           <div className="text-center py-12 text-slate-500 text-sm">

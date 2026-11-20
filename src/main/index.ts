@@ -2,6 +2,7 @@ import { app, BrowserWindow, shell, ipcMain } from 'electron'
 import { join } from 'path'
 import { is } from '@electron-toolkit/utils'
 import { aiProviderManager } from './services/aiProvider'
+import { memoryService } from './services/memoryService'
 
 let mainWindow: BrowserWindow | null = null
 
@@ -90,14 +91,44 @@ ipcMain.handle(
   ) => {
     const channel = 'ai:stream-chunk'
     try {
-      await aiProviderManager.chatStream(provider, model, messages, (chunk: string) => {
+      // Inject persistent memories as system prompt if available
+      const memories = memoryService.getMemories()
+      const memoryContext = memories.length > 0
+        ? `\n\nPersistent User Memories & Preferences:\n` + memories.map(m => `- [${m.category}] ${m.key}: ${m.value}`).join('\n')
+        : ''
+
+      const enhancedMessages = messages.map(m => {
+        if (m.role === 'system') {
+          return { ...m, content: m.content + memoryContext }
+        }
+        return m
+      })
+
+      if (!enhancedMessages.some(m => m.role === 'system')) {
+        enhancedMessages.unshift({
+          role: 'system',
+          content: `You are TIYAN AI, a secure Windows 11 desktop assistant.${memoryContext}`
+        })
+      }
+
+      await aiProviderManager.chatStream(provider, model, enhancedMessages, (chunk: string) => {
         event.sender.send(channel, { chunk, done: false })
       })
       event.sender.send(channel, { chunk: '', done: true })
       return { success: true }
     } catch (error: any) {
-      event.sender.send(channel, { chunk: `\n[Error: ${error.message || error}]`, done: true })
+      const errMsg = `\n[Error: ${error.message || error}]`
+      event.sender.send(channel, { chunk: errMsg, done: true })
       return { success: false, error: error.message }
     }
   }
 )
+
+// ─── IPC Handlers: Persistent Memory Service ────────────────────────────────
+ipcMain.handle('memory:get-conversations', () => memoryService.getConversations())
+ipcMain.handle('memory:save-conversation', (_, conv) => memoryService.saveConversation(conv))
+ipcMain.handle('memory:delete-conversation', (_, id) => memoryService.deleteConversation(id))
+
+ipcMain.handle('memory:get-memories', () => memoryService.getMemories())
+ipcMain.handle('memory:save-memory', (_, mem) => memoryService.saveMemory(mem))
+ipcMain.handle('memory:delete-memory', (_, id) => memoryService.deleteMemory(id))

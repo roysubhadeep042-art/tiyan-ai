@@ -20,6 +20,63 @@ export default function DashboardTab({
 }: DashboardTabProps): React.JSX.Element {
   const [voiceActive, setVoiceActive] = useState(false)
   const [quickInput, setQuickInput] = useState('')
+  const [speechStatus, setSpeechStatus] = useState<string | null>(null)
+  const [isSpeaking, setIsSpeaking] = useState(false)
+
+  // Web Speech API STT (Push-to-Talk)
+  const handlePushToTalk = (): void => {
+    if (voiceActive) {
+      setVoiceActive(false)
+      setSpeechStatus(null)
+      return
+    }
+
+    const SpeechRecognition = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition
+    if (!SpeechRecognition) {
+      setSpeechStatus('Speech recognition not supported in this browser window.')
+      return
+    }
+
+    const recognition = new SpeechRecognition()
+    recognition.lang = 'en-US'
+    recognition.interimResults = false
+    recognition.maxAlternatives = 1
+
+    recognition.onstart = () => {
+      setVoiceActive(true)
+      setSpeechStatus('Listening... Speak now.')
+    }
+
+    recognition.onresult = (event: any) => {
+      const transcript = event.results[0][0].transcript
+      setQuickInput(transcript)
+      setVoiceActive(false)
+      setSpeechStatus(`Heard: "${transcript}"`)
+    }
+
+    recognition.onerror = (event: any) => {
+      setSpeechStatus(`Speech error: ${event.error}`)
+      setVoiceActive(false)
+    }
+
+    recognition.onend = () => {
+      setVoiceActive(false)
+    }
+
+    try {
+      recognition.start()
+    } catch (err: any) {
+      setSpeechStatus(`Error starting mic: ${err.message}`)
+      setVoiceActive(false)
+    }
+  }
+
+  const handleStopSpeaking = (): void => {
+    if ('speechSynthesis' in window) {
+      window.speechSynthesis.cancel()
+    }
+    setIsSpeaking(false)
+  }
 
   const handleQuickSubmit = (e: React.FormEvent): void => {
     e.preventDefault()
@@ -29,12 +86,11 @@ export default function DashboardTab({
   }
 
   return (
-    <div className="flex-1 flex flex-col p-6 overflow-y-auto gap-6">
+    <div className="flex-1 flex flex-col p-6 overflow-y-auto gap-6 bg-navy-900">
       {/* Top Hero Section */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         {/* Central Orb & Voice Activation Card */}
         <div className="lg:col-span-2 bg-navy-800/80 border border-navy-700 rounded-2xl p-6 flex flex-col items-center justify-between relative overflow-hidden backdrop-blur-md">
-          {/* Background grid glow */}
           <div className="absolute inset-0 pointer-events-none opacity-5 bg-[radial-gradient(#06b6d4_1px,transparent_1px)] [background-size:24px_24px]" />
 
           <div className="flex items-center justify-between w-full z-10 mb-4">
@@ -46,20 +102,35 @@ export default function DashboardTab({
               <p className="text-xs text-slate-400">Ready to assist with code, desktop automation, and queries.</p>
             </div>
             <div className="flex items-center gap-2">
-              <Waveform active={voiceActive} />
+              <Waveform active={voiceActive || isSpeaking} />
+              {isSpeaking && (
+                <button
+                  onClick={handleStopSpeaking}
+                  className="px-3 py-1 bg-red-500/20 border border-red-500/40 text-red-300 rounded-lg text-xs font-semibold hover:bg-red-500/30 transition-colors"
+                >
+                  Stop Speaking ⏹️
+                </button>
+              )}
             </div>
           </div>
 
           {/* Animated AI Orb */}
-          <div className="my-4 cursor-pointer" onClick={() => setVoiceActive(!voiceActive)}>
+          <div className="my-4 cursor-pointer" onClick={handlePushToTalk}>
             <OrbVisualizer status={voiceActive ? 'active' : 'idle'} />
           </div>
+
+          {/* Speech status banner */}
+          {speechStatus && (
+            <div className="text-xs font-mono text-cyan-300 bg-cyan-500/10 px-3 py-1.5 rounded-lg border border-cyan-500/30 max-w-md text-center">
+              {speechStatus}
+            </div>
+          )}
 
           {/* Voice Activation / Push to Talk Bar */}
           <div className="w-full max-w-md z-10 flex flex-col gap-3 mt-2">
             <div className="flex items-center justify-center gap-3">
               <motion.button
-                onClick={() => setVoiceActive(!voiceActive)}
+                onClick={handlePushToTalk}
                 className={`flex items-center gap-2 px-6 py-3 rounded-xl font-semibold text-sm transition-all shadow-lg ${
                   voiceActive
                     ? 'bg-gradient-to-r from-red-500 to-pink-600 text-white shadow-red-500/30'
@@ -68,7 +139,7 @@ export default function DashboardTab({
                 whileHover={{ scale: 1.02 }}
                 whileTap={{ scale: 0.98 }}
               >
-                <span>{voiceActive ? '🎙️ Listening (Click to Stop)' : '🎙️ Push to Talk / Voice Active'}</span>
+                <span>{voiceActive ? '🎙️ Listening... (Click to Stop)' : '🎙️ Push-to-Talk (Microphone)'}</span>
               </motion.button>
             </div>
 
@@ -93,7 +164,6 @@ export default function DashboardTab({
 
         {/* Right Side Status & Quick Stats */}
         <div className="flex flex-col gap-4">
-          {/* Status Card */}
           <div className="bg-navy-800/80 border border-navy-700 rounded-2xl p-5 flex flex-col gap-4 backdrop-blur-md">
             <div className="flex items-center justify-between">
               <h3 className="text-xs font-semibold tracking-wider uppercase text-slate-400">System Telemetry</h3>
@@ -186,29 +256,6 @@ export default function DashboardTab({
             </div>
           </div>
         </div>
-      </div>
-
-      {/* Bottom Feature Highlights */}
-      <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
-        {[
-          { title: 'Local AI Engine', desc: 'Ollama qwen2.5-coder:3b running offline securely.', icon: '⚡', tab: 'models' },
-          { title: 'Cloud Gateway', desc: 'OmniRoute multiengine combo at port 20128.', icon: '🌐', tab: 'models' },
-          { title: 'Persistent Memory', desc: 'SQLite storage for chats, preferences & memories.', icon: '💾', tab: 'memory' },
-          { title: 'Voice & Speech', desc: 'Whisper.cpp & Piper TTS voice configuration.', icon: '🎙️', tab: 'voice' }
-        ].map((feat) => (
-          <div
-            key={feat.title}
-            onClick={() => onNavigateTab(feat.tab)}
-            className="bg-navy-800/60 border border-navy-700/80 rounded-xl p-4 hover:border-cyan-500/40 hover:bg-navy-800 cursor-pointer transition-all flex flex-col gap-2 group"
-          >
-            <div className="flex items-center justify-between">
-              <span className="text-xl">{feat.icon}</span>
-              <span className="text-[10px] font-mono text-cyan-400 group-hover:translate-x-0.5 transition-transform">Explore →</span>
-            </div>
-            <h4 className="text-xs font-bold text-slate-200 group-hover:text-cyan-300">{feat.title}</h4>
-            <p className="text-[11px] text-slate-400 leading-relaxed">{feat.desc}</p>
-          </div>
-        ))}
       </div>
     </div>
   )

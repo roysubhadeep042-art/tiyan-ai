@@ -13,22 +13,41 @@ export default function VoiceTab({
   onUpdateSettings
 }: VoiceTabProps): React.JSX.Element {
   const [isPlayingTest, setIsPlayingTest] = useState(false)
+  const [testText, setTestText] = useState('Hello! Tiyan is online. Voice synthesis is fully operational.')
 
   const handleTestAudio = (): void => {
-    setIsPlayingTest(true)
-    setTimeout(() => setIsPlayingTest(false), 3000)
+    if (!('speechSynthesis' in window)) {
+      alert('Speech synthesis not supported in this browser environment.')
+      return
+    }
+
+    window.speechSynthesis.cancel()
+    const utterance = new SpeechSynthesisUtterance(testText)
+    utterance.rate = settings.voiceSpeed
+
+    utterance.onstart = () => setIsPlayingTest(true)
+    utterance.onend = () => setIsPlayingTest(false)
+    utterance.onerror = () => setIsPlayingTest(false)
+
+    window.speechSynthesis.speak(utterance)
+  }
+
+  const handleStopSpeaking = (): void => {
+    if ('speechSynthesis' in window) {
+      window.speechSynthesis.cancel()
+    }
+    setIsPlayingTest(false)
   }
 
   return (
     <div className="flex-1 flex flex-col p-6 overflow-y-auto gap-6 bg-navy-900">
       <div>
-        <h2 className="text-xl font-bold text-slate-100">Voice System & Speech Configuration</h2>
-        <p className="text-xs text-slate-400">Configure Whisper.cpp speech-to-text and Piper TTS voice synthesis.</p>
+        <h2 className="text-xl font-bold text-slate-100">Voice System &amp; Speech Configuration</h2>
+        <p className="text-xs text-slate-400">Configure Whisper.cpp STT and Piper TTS / Web Speech synthesis.</p>
       </div>
 
       {/* Voice Engine Cards */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        {/* STT Engine */}
         <div className="bg-navy-800 border border-navy-700 rounded-2xl p-6 flex flex-col gap-4">
           <div className="flex items-center justify-between">
             <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-400">Speech-to-Text (STT)</h3>
@@ -39,8 +58,8 @@ export default function VoiceTab({
 
           <div className="flex flex-col gap-3">
             {[
-              { id: 'whisper', name: 'Whisper.cpp (Local)', desc: 'Fast, offline local audio transcription' },
-              { id: 'browser', name: 'Web Speech API', desc: 'Browser native speech recognition' }
+              { id: 'whisper', name: 'Whisper.cpp (Local Binary)', desc: 'Fast, offline local audio transcription' },
+              { id: 'browser', name: 'Web Speech API (Built-in)', desc: 'Browser native speech recognition' }
             ].map((eng) => (
               <div
                 key={eng.id}
@@ -65,7 +84,6 @@ export default function VoiceTab({
           </div>
         </div>
 
-        {/* TTS Engine */}
         <div className="bg-navy-800 border border-navy-700 rounded-2xl p-6 flex flex-col gap-4">
           <div className="flex items-center justify-between">
             <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-400">Text-to-Speech (TTS)</h3>
@@ -76,8 +94,8 @@ export default function VoiceTab({
 
           <div className="flex flex-col gap-3">
             {[
-              { id: 'piper', name: 'Piper TTS (Local Neural)', desc: 'Natural high-speed local neural voice synthesis' },
-              { id: 'web-speech', name: 'Web Speech Synthesis', desc: 'Operating system built-in speech synthesis' }
+              { id: 'piper', name: 'Piper TTS (Local Binary)', desc: 'Natural high-speed local neural voice synthesis' },
+              { id: 'web-speech', name: 'Web Speech Synthesis', desc: 'OS built-in speech synthesis fallback' }
             ].map((eng) => (
               <div
                 key={eng.id}
@@ -105,7 +123,7 @@ export default function VoiceTab({
 
       {/* Voice Controls & Test Preview */}
       <div className="bg-navy-800 border border-navy-700 rounded-2xl p-6 flex flex-col gap-5">
-        <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-400">Voice Parameters & Preview</h3>
+        <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-400">Voice Parameters &amp; Preview</h3>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
           <div className="flex flex-col gap-4">
@@ -125,9 +143,19 @@ export default function VoiceTab({
               />
             </div>
 
+            <div className="flex flex-col gap-1.5">
+              <label className="text-xs text-slate-300 font-medium">Test Synthesis Text</label>
+              <input
+                type="text"
+                value={testText}
+                onChange={(e) => setTestText(e.target.value)}
+                className="bg-navy-900 border border-navy-700 rounded-xl px-3.5 py-2.5 text-xs text-slate-200 focus:outline-none focus:border-cyan-500 font-mono"
+              />
+            </div>
+
             <div className="flex items-center justify-between">
               <div>
-                <div className="text-xs font-medium text-slate-200">Auto-Speak Responses</div>
+                <div className="text-xs font-medium text-slate-200">Auto-Speak AI Responses</div>
                 <div className="text-[10px] text-slate-500">Automatically speak AI assistant replies aloud</div>
               </div>
               <input
@@ -141,24 +169,35 @@ export default function VoiceTab({
 
           <div className="flex flex-col justify-center items-center p-5 rounded-xl bg-navy-900 border border-navy-700 gap-4">
             <div className="text-xs font-mono text-slate-400 text-center">
-              Test Audio Waveform &amp; Voice Synthesis Preview
+              Audio Waveform &amp; Voice Synthesis Preview
             </div>
 
             <Waveform active={isPlayingTest} />
 
-            <motion.button
-              onClick={handleTestAudio}
-              disabled={isPlayingTest}
-              className={`px-6 py-2.5 rounded-xl text-xs font-semibold shadow-lg transition-all ${
-                isPlayingTest
-                  ? 'bg-navy-700 text-slate-400 cursor-not-allowed'
-                  : 'bg-gradient-to-r from-cyan-500 to-blue-600 text-white shadow-cyan-500/25 hover:shadow-cyan-500/40'
-              }`}
-              whileHover={!isPlayingTest ? { scale: 1.02 } : {}}
-              whileTap={!isPlayingTest ? { scale: 0.98 } : {}}
-            >
-              {isPlayingTest ? '🔊 Speaking Test...' : '🔊 Test Voice Output'}
-            </motion.button>
+            <div className="flex gap-2">
+              <motion.button
+                onClick={handleTestAudio}
+                disabled={isPlayingTest}
+                className={`px-5 py-2.5 rounded-xl text-xs font-semibold shadow-lg transition-all ${
+                  isPlayingTest
+                    ? 'bg-navy-700 text-slate-400 cursor-not-allowed'
+                    : 'bg-gradient-to-r from-cyan-500 to-blue-600 text-white shadow-cyan-500/25 hover:shadow-cyan-500/40'
+                }`}
+                whileHover={!isPlayingTest ? { scale: 1.02 } : {}}
+                whileTap={!isPlayingTest ? { scale: 0.98 } : {}}
+              >
+                {isPlayingTest ? '🔊 Speaking...' : '🔊 Test Voice Output'}
+              </motion.button>
+
+              {isPlayingTest && (
+                <button
+                  onClick={handleStopSpeaking}
+                  className="px-4 py-2.5 rounded-xl text-xs font-semibold bg-red-500/20 border border-red-500/40 text-red-300 hover:bg-red-500/30 transition-colors"
+                >
+                  Stop ⏹️
+                </button>
+              )}
+            </div>
           </div>
         </div>
       </div>

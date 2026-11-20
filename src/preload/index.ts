@@ -33,6 +33,14 @@ const tiyanAPI = {
         ipcRenderer.removeListener('ai:stream-chunk', subscription)
       }
     }
+  },
+  memory: {
+    getConversations: (): Promise<any[]> => ipcRenderer.invoke('memory:get-conversations'),
+    saveConversation: (conv: any): Promise<void> => ipcRenderer.invoke('memory:save-conversation', conv),
+    deleteConversation: (id: string): Promise<void> => ipcRenderer.invoke('memory:delete-conversation', id),
+    getMemories: (): Promise<any[]> => ipcRenderer.invoke('memory:get-memories'),
+    saveMemory: (mem: any): Promise<void> => ipcRenderer.invoke('memory:save-memory', mem),
+    deleteMemory: (id: string): Promise<void> => ipcRenderer.invoke('memory:delete-memory', id)
   }
 }
 
