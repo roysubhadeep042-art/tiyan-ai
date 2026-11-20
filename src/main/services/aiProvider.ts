@@ -29,13 +29,23 @@ class AIProviderManager {
     }
 
     try {
-      // OmniRoute root or /v1/models check
-      const omniRes = await this.fetchWithTimeout(`${this.omniRouteBaseUrl}/v1/models`, 3000)
-      if (omniRes.ok || omniRes.status === 401) {
+      // OmniRoute /v1/models or root check
+      const omniRes = await this.fetchWithTimeout(`${this.omniRouteBaseUrl}/v1/models`, 3000, {
+        Authorization: `Bearer ${process.env.OMNIROUTE_API_KEY || 'omniroute'}`
+      })
+      if (omniRes.ok || omniRes.status === 401 || omniRes.status === 200) {
         omniRoute = 'online'
       }
     } catch {
-      omniRoute = 'offline'
+      // try root endpoint
+      try {
+        const rootRes = await this.fetchWithTimeout(`${this.omniRouteBaseUrl}/`, 2000)
+        if (rootRes.ok || rootRes.status === 404) {
+          omniRoute = 'online'
+        }
+      } catch {
+        omniRoute = 'offline'
+      }
     }
 
     return { ollama, omniRoute }
@@ -55,11 +65,12 @@ class AIProviderManager {
       } catch {
         // fallback
       }
-      return ['qwen2.5-coder:3b']
+      return ['qwen2.5-coder:3b', 'llama3:8b']
     } else {
-      // OmniRoute /v1/models or default combo
       try {
-        const res = await this.fetchWithTimeout(`${this.omniRouteBaseUrl}/v1/models`, 4000)
+        const res = await this.fetchWithTimeout(`${this.omniRouteBaseUrl}/v1/models`, 4000, {
+          Authorization: `Bearer ${process.env.OMNIROUTE_API_KEY || 'omniroute'}`
+        })
         if (res.ok) {
           const data = await res.json()
           if (data && Array.isArray(data.data)) {
@@ -87,7 +98,7 @@ class AIProviderManager {
     }
   }
 
-  // ── Ollama Chat Stream ──────────────────────────────────────────────────────
+  // ── Ollama Chat Stream with keep_alive: "1m" ──────────────────────────────
   private async chatOllama(
     model: string,
     messages: ChatMessage[],
@@ -97,7 +108,8 @@ class AIProviderManager {
     const body = JSON.stringify({
       model: model || 'qwen2.5-coder:3b',
       messages,
-      stream: true
+      stream: true,
+      keep_alive: '1m'
     })
 
     const response = await net.fetch(url, {
@@ -112,13 +124,15 @@ class AIProviderManager {
 
     const reader = response.body.getReader()
     const decoder = new TextDecoder()
+    let buffer = ''
 
     while (true) {
       const { done, value } = await reader.read()
       if (done) break
 
-      const chunkStr = decoder.decode(value, { stream: true })
-      const lines = chunkStr.split('\n')
+      buffer += decoder.decode(value, { stream: true })
+      const lines = buffer.split('\n')
+      buffer = lines.pop() || ''
 
       for (const line of lines) {
         if (!line.trim()) continue
@@ -128,45 +142,35 @@ class AIProviderManager {
             onChunk(json.message.content)
           }
         } catch {
-          // parse error on partial JSON line, ignore
+          // ignore parse errors on partial JSON line
         }
       }
     }
   }
 
-  // ── OmniRoute Chat Stream (Anthropic Messages API format) ───────────────────
+  // ── OmniRoute Chat Stream (/v1/chat/completions OpenAI-compatible format) ────
   private async chatOmniRoute(
     model: string,
     messages: ChatMessage[],
     onChunk: (chunk: string) => void
   ): Promise<void> {
-    const url = `${this.omniRouteBaseUrl}/v1/messages`
+    const url = `${this.omniRouteBaseUrl}/v1/chat/completions`
+    const apiKey = process.env.OMNIROUTE_API_KEY || 'omniroute'
 
-    // Separate system message if present
-    const systemMsg = messages.find((m) => m.role === 'system')?.content
-    const chatMsgs = messages
-      .filter((m) => m.role !== 'system')
-      .map((m) => ({
+    const payload = {
+      model: model || 'tiyan-coding',
+      messages: messages.map((m) => ({
         role: m.role,
         content: m.content
-      }))
-
-    const payload: any = {
-      model: model || 'tiyan-coding',
-      messages: chatMsgs,
-      max_tokens: 4096,
+      })),
       stream: true
-    }
-
-    if (systemMsg) {
-      payload.system = systemMsg
     }
 
     const response = await net.fetch(url, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'anthropic-version': '2023-06-01'
+        'Authorization': `Bearer ${apiKey}`
       },
       body: JSON.stringify(payload)
     })
@@ -195,19 +199,10 @@ class AIProviderManager {
 
         try {
           const json = JSON.parse(dataStr)
-          // Anthropic SSE event format: content_block_delta with delta.text
-          if (
-            json.type === 'content_block_delta' &&
-            json.delta &&
-            json.delta.type === 'text_delta'
-          ) {
-            onChunk(json.delta.text)
-          } else if (json.delta && json.delta.text) {
-            onChunk(json.delta.text)
-          } else if (json.message && json.message.content) {
-            // fallback for non-delta messages
-            const text = json.message.content
-            if (typeof text === 'string') onChunk(text)
+          // OpenAI-compatible chat completion SSE format: choices[0].delta.content
+          const deltaContent = json.choices?.[0]?.delta?.content
+          if (typeof deltaContent === 'string') {
+            onChunk(deltaContent)
           }
         } catch {
           // ignore parse errors on SSE meta lines
@@ -217,11 +212,14 @@ class AIProviderManager {
   }
 
   // ── Helper: fetch with timeout ──────────────────────────────────────────────
-  private async fetchWithTimeout(url: string, timeoutMs: number): Promise<Response> {
+  private async fetchWithTimeout(url: string, timeoutMs: number, extraHeaders?: Record<string, string>): Promise<Response> {
     const controller = new AbortController()
     const timeout = setTimeout(() => controller.abort(), timeoutMs)
     try {
-      const res = await net.fetch(url, { signal: controller.signal })
+      const res = await net.fetch(url, {
+        signal: controller.signal,
+        headers: extraHeaders ? extraHeaders : undefined
+      })
       clearTimeout(timeout)
       return res
     } catch (err) {
