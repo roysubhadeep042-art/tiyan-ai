@@ -146,7 +146,29 @@ export class AIProviderManager {
       } catch {
         // fallback
       }
-      return ['tiyan-coding', 'claude-sonnet-4-6', 'multiengine']
+      const defaultCombos = ['tiyan-fast', 'tiyan-coding', 'tiyan-reasoning', 'multiengine']
+      try {
+        const apiKey = this.getApiKey()
+        const headers: Record<string, string> = {}
+        if (apiKey) {
+          headers['Authorization'] = `Bearer ${apiKey}`
+        }
+        const res = await this.fetchWithTimeout(`${this.omniRouteBaseUrl}/v1/models`, 4000, headers)
+        if (res.ok) {
+          const data = (await res.json()) as any
+          let fetched: string[] = []
+          if (data && Array.isArray(data.data)) {
+            fetched = data.data.map((m: any) => m.id)
+          } else if (Array.isArray(data)) {
+            fetched = data.map((m: any) => (typeof m === 'string' ? m : m.id))
+          }
+          const combined = Array.from(new Set([...fetched, ...defaultCombos]))
+          return combined.length > 0 ? combined : defaultCombos
+        }
+      } catch {
+        // fallback
+      }
+      return defaultCombos
     }
   }
 

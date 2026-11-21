@@ -13,9 +13,11 @@ export default function ModelsTab({
 }: ModelsTabProps): React.JSX.Element {
   const [ollamaModels, setOllamaModels] = useState<string[]>(['qwen2.5-coder:3b'])
   const [omniRouteModels, setOmniRouteModels] = useState<string[]>([
+    'tiyan-fast',
     'tiyan-coding',
-    'claude-sonnet-4-6',
-    'multiengine'
+    'tiyan-reasoning',
+    'multiengine',
+    'claude-sonnet-4-6'
   ])
   const [loading, setLoading] = useState(false)
 
@@ -142,11 +144,27 @@ export default function ModelsTab({
       <div className="bg-navy-800 border border-navy-700 rounded-2xl p-6 flex flex-col gap-4">
         <div className="flex items-center justify-between">
           <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-400">OmniRoute Cloud Models &amp; Combos</h3>
-          <span className="text-xs font-mono text-cyan-400">Endpoint: http://localhost:20128/v1/messages</span>
+          <span className="text-xs font-mono text-cyan-400">Endpoint: http://localhost:20128/v1/chat/completions</span>
         </div>
         <div className="flex flex-col gap-3">
           {omniRouteModels.map((modelName) => {
             const isSelected = settings.omniRouteModel === modelName
+            let badgeText = 'OmniRoute Gateway / Multiengine'
+            let badgeColor = 'bg-cyan-500/10 text-cyan-300 border-cyan-500/30'
+            if (modelName === 'tiyan-fast') {
+              badgeText = 'Fast Chat & Voice'
+              badgeColor = 'bg-emerald-500/10 text-emerald-300 border-emerald-500/30'
+            } else if (modelName === 'tiyan-coding') {
+              badgeText = 'Full-Stack Coding'
+              badgeColor = 'bg-blue-500/10 text-blue-300 border-blue-500/30'
+            } else if (modelName === 'tiyan-reasoning') {
+              badgeText = 'Deep Reasoning'
+              badgeColor = 'bg-purple-500/10 text-purple-300 border-purple-500/30'
+            } else if (modelName === 'multiengine') {
+              badgeText = 'Auto Multi-Engine'
+              badgeColor = 'bg-amber-500/10 text-amber-300 border-amber-500/30'
+            }
+
             return (
               <motion.div
                 key={modelName}
@@ -160,8 +178,13 @@ export default function ModelsTab({
                 <div className="flex items-center gap-3.5">
                   <span className="text-xl">🌐</span>
                   <div>
-                    <div className="text-sm font-bold text-slate-200">{modelName}</div>
-                    <div className="text-xs text-slate-500 font-mono">OmniRoute Gateway / Multiengine</div>
+                    <div className="flex items-center gap-2">
+                      <span className="text-sm font-bold text-slate-200">{modelName}</span>
+                      <span className={`text-[10px] font-mono px-2 py-0.5 rounded-full border ${badgeColor}`}>
+                        {badgeText}
+                      </span>
+                    </div>
+                    <div className="text-xs text-slate-500 font-mono mt-0.5">OmniRoute /v1/chat/completions API Gateway</div>
                   </div>
                 </div>
                 <div className="flex items-center gap-3">
