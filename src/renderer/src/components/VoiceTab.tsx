@@ -17,21 +17,28 @@ export default function VoiceTab({
   const [listenResult, setListenResult] = useState<string | null>(null)
   const [testText, setTestText] = useState('Hello! Tiyan is online. Voice synthesis and Windows speech engine are fully operational.')
 
-  const handleTestAudio = (): void => {
-    if (!('speechSynthesis' in window)) {
-      alert('Speech synthesis not supported in this browser environment.')
-      return
+  const handleTestAudio = async (): Promise<void> => {
+    setIsPlayingTest(true)
+    try {
+      // Try Web Speech first
+      if ('speechSynthesis' in window) {
+        window.speechSynthesis.cancel()
+        const utterance = new SpeechSynthesisUtterance(testText)
+        utterance.rate = settings.voiceSpeed
+        utterance.onstart = () => setIsPlayingTest(true)
+        utterance.onend = () => setIsPlayingTest(false)
+        utterance.onerror = () => {
+          // fallback to PowerShell IPC speech
+          window.tiyan.voice.speak(testText, settings.voiceSpeed).finally(() => setIsPlayingTest(false))
+        }
+        window.speechSynthesis.speak(utterance)
+      } else {
+        await window.tiyan.voice.speak(testText, settings.voiceSpeed)
+        setIsPlayingTest(false)
+      }
+    } catch {
+      setIsPlayingTest(false)
     }
-
-    window.speechSynthesis.cancel()
-    const utterance = new SpeechSynthesisUtterance(testText)
-    utterance.rate = settings.voiceSpeed
-
-    utterance.onstart = () => setIsPlayingTest(true)
-    utterance.onend = () => setIsPlayingTest(false)
-    utterance.onerror = () => setIsPlayingTest(false)
-
-    window.speechSynthesis.speak(utterance)
   }
 
   const handleStopSpeaking = (): void => {

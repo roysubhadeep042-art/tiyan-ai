@@ -62,6 +62,7 @@ export interface TiyanAPI {
   }
   voice: {
     listen: (timeoutSeconds?: number) => Promise<VoiceListenResult>
+    speak: (text: string, rate?: number) => Promise<{ success: boolean; error?: string }>
   }
   workspace: {
     selectDirectory: () => Promise<string | null>

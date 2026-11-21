@@ -10,6 +10,51 @@ export class VoiceService {
   private currentProcess: ChildProcess | null = null
 
   /**
+      * Run offline text-to-speech using Windows PowerShell System.Speech.Synthesis
+   */
+  async speak(text: string, rate: number = 1.0): Promise<{ success: boolean; error?: string }> {
+    const cleanText = (text || '').replace(/"/g, '`"').trim()
+    if (!cleanText) return { success: true }
+
+    // PowerShell rate range is typically -10 to 10. Map 0.5-2.0 speed to -4 to 4
+    const psRate = Math.min(10, Math.max(-10, Math.round((rate - 1.0) * 8)))
+
+    const script = `
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+Add-Type -AssemblyName System.Speech
+try {
+  $synth = New-Object System.Speech.Synthesis.SpeechSynthesizer
+  $synth.Rate = ${psRate}
+  $synth.Speak("${cleanText}")
+  $synth.Dispose()
+  exit 0
+} catch {
+  [Console]::Error.WriteLine($_.Exception.Message)
+  exit 1
+}
+`
+
+    return new Promise((resolve) => {
+      execFile(
+        'powershell.exe',
+        ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', script],
+        {
+          windowsHide: true,
+          timeout: 30000,
+          encoding: 'utf-8'
+        },
+        (error, _stdout, stderr) => {
+          if (error) {
+            resolve({ success: false, error: stderr?.trim() || error.message })
+          } else {
+            resolve({ success: true })
+          }
+        }
+      )
+    })
+  }
+
+  /**
    * Run offline push-to-talk speech recognition using Windows' built-in System.Speech.Recognition
    */
   async listen(timeoutSeconds: number = 6): Promise<VoiceListenResponse> {
@@ -30,6 +75,7 @@ Add-Type -AssemblyName System.Speech
 try {
   $engine = New-Object System.Speech.Recognition.SpeechRecognitionEngine
   $engine.SetInputToDefaultAudioDevice()
+  $engine.InitialSilenceTimeout = [TimeSpan]::FromSeconds(10)
   $grammar = New-Object System.Speech.Recognition.DictationGrammar
   $engine.LoadGrammar($grammar)
   $result = $engine.Recognize([TimeSpan]::FromSeconds(${timeoutSeconds}))

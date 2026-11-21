@@ -62,7 +62,7 @@ export default function App(): React.JSX.Element {
     voiceEngine: 'system-speech',
     ttsEngine: 'web-speech',
     voiceSpeed: 1.0,
-    autoSpeak: false,
+    autoSpeak: true,
     soundEffects: true
   })
 

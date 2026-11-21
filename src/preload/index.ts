@@ -62,7 +62,9 @@ const tiyanAPI: TiyanAPI = {
   },
   voice: {
     listen: (timeoutSeconds?: number): Promise<VoiceListenResult> =>
-      ipcRenderer.invoke('tiyan:voice:listen', timeoutSeconds)
+      ipcRenderer.invoke('tiyan:voice:listen', timeoutSeconds),
+    speak: (text: string, rate?: number): Promise<{ success: boolean; error?: string }> =>
+      ipcRenderer.invoke('speech:speak', text, rate)
   },
   workspace: {
     selectDirectory: (): Promise<string | null> =>

@@ -297,6 +297,21 @@ export default function ChatTab({
         onUpdateConversation(guaranteedConv)
         window.tiyan.memory.saveConversation(guaranteedConv)
         cleanup()
+
+        // Auto-Speak if enabled in settings
+        if (settings.autoSpeak && guaranteedContent.trim()) {
+          if ('speechSynthesis' in window) {
+            window.speechSynthesis.cancel()
+            const utterance = new SpeechSynthesisUtterance(guaranteedContent)
+            utterance.rate = settings.voiceSpeed
+            utterance.onerror = () => {
+              window.tiyan.voice.speak(guaranteedContent, settings.voiceSpeed)
+            }
+            window.speechSynthesis.speak(utterance)
+          } else {
+            window.tiyan.voice.speak(guaranteedContent, settings.voiceSpeed)
+          }
+        }
       }
     })
 

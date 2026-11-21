@@ -210,9 +210,13 @@ ipcMain.handle('memory:get-memories', () => memoryService.getMemories())
 ipcMain.handle('memory:save-memory', (_, mem) => memoryService.saveMemory(mem))
 ipcMain.handle('memory:delete-memory', (_, id) => memoryService.deleteMemory(id))
 
-// ─── IPC Handlers: Push-to-Talk Speech Recognition (Windows System.Speech) ──
+// ─── IPC Handlers: Push-to-Talk Speech Recognition & TTS ─────────────────────
 ipcMain.handle('tiyan:voice:listen', async (_, timeoutSeconds?: number) => {
   return await voiceService.listen(timeoutSeconds || 6)
+})
+
+ipcMain.handle('speech:speak', async (_, text: string, rate?: number) => {
+  return await voiceService.speak(text, rate || 1.0)
 })
 
 // ─── IPC Handlers: Workspace Code Tools (AshuAITosh & Windows) ───────────────
