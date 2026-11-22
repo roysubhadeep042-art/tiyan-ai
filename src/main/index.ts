@@ -1,7 +1,6 @@
 import { app, BrowserWindow, shell, ipcMain } from 'electron'
 import { join } from 'path'
 import { existsSync, readFileSync } from 'fs'
-import { is } from '@electron-toolkit/utils'
 import { aiProviderManager } from './services/aiProvider'
 import { memoryService } from './services/memoryService'
 import { voiceService } from './services/voiceService'
@@ -79,7 +78,8 @@ function createWindow(): void {
     return { action: 'deny' }
   })
 
-  if (is.dev && process.env['ELECTRON_RENDERER_URL']) {
+  const isDev = process.env.NODE_ENV === 'development' || !app.isPackaged
+  if (isDev && process.env['ELECTRON_RENDERER_URL']) {
     mainWindow.loadURL(process.env['ELECTRON_RENDERER_URL'])
   } else {
     mainWindow.loadFile(join(__dirname, '../renderer/index.html'))
