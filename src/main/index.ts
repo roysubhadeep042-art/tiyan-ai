@@ -159,21 +159,8 @@ ipcMain.handle(
           : ''
 
       const workspacePath = desktopTools.getTargetDirectory()
-      const lastUserMsg = [...messages].reverse().find((m) => m.role === 'user')?.content?.toLowerCase() || ''
-      const isWorkspaceRelevant =
-        lastUserMsg.includes('workspace') ||
-        lastUserMsg.includes('project') ||
-        lastUserMsg.includes('file') ||
-        lastUserMsg.includes('code') ||
-        lastUserMsg.includes('build') ||
-        lastUserMsg.includes('git') ||
-        lastUserMsg.includes('read') ||
-        lastUserMsg.includes('write') ||
-        lastUserMsg.includes('patch') ||
-        lastUserMsg.includes('edit') ||
-        lastUserMsg.includes('inspect') ||
-        lastUserMsg.includes('directory') ||
-        lastUserMsg.includes('folder')
+      const lastUserMsg = [...messages].reverse().find((m) => m.role === 'user')?.content || ''
+      const isWorkspaceRelevant = desktopTools.isWorkspaceRelevantPrompt(lastUserMsg)
 
       let workspaceContext = ''
       if (workspacePath && isWorkspaceRelevant) {

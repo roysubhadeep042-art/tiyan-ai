@@ -59,6 +59,53 @@ export class DesktopToolsRegistry {
     return this.targetDirectory
   }
 
+  /**
+   * Check if a user's prompt explicitly asks about files, folders, code, or the workspace.
+   * Returns false for general greetings, general queries, or desktop actions so list_files is never run unprompted.
+   */
+  public isWorkspaceRelevantPrompt(prompt: string): boolean {
+    if (!prompt || typeof prompt !== 'string') return false
+    const lower = prompt.toLowerCase().trim()
+    if (!lower) return false
+
+    // Explicit file / folder / code / workspace keywords
+    const directKeywords = [
+      'workspace',
+      'list_files',
+      'read_file',
+      'listfiles',
+      'readfile',
+      'folder',
+      'folders',
+      'directory',
+      'directories',
+      'file',
+      'files',
+      'code',
+      'codebase',
+      'coding',
+      'source code',
+      'repository',
+      'repo',
+      'project files',
+      'project structure',
+      'file tree',
+      'directory tree',
+      'package.json',
+      'tsconfig'
+    ]
+
+    // File extensions (e.g. .ts, .tsx, .js, .jsx, .json, .html, .css, .md, .py, .env)
+    const fileExtensionPattern = /\b\w+\.(tsx?|jsx?|json|html?|css|md|py|env|toml|yml|yaml)\b/i
+
+    const hasKeyword = directKeywords.some((kw) => {
+      const re = new RegExp(`\\b${kw}\\b`, 'i')
+      return re.test(lower)
+    })
+
+    return hasKeyword || fileExtensionPattern.test(lower)
+  }
+
   // ── List Files (ignoring node_modules, .git, etc.) ────────────────────────────
   public async listFiles(subDir?: string): Promise<{ success: boolean; files: WorkspaceFile[]; error?: string }> {
     try {

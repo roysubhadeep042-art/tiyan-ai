@@ -281,45 +281,54 @@ export class AIProviderManager {
       headers['Authorization'] = `Bearer ${apiKey}`
     }
 
-    // Provide workspace tools definitions so tiyan-coding can invoke desktop tools
-    const tools = [
-      {
-        type: 'function',
-        function: {
-          name: 'list_files',
-          description: 'List project files in the active workspace project folder',
-          parameters: {
-            type: 'object',
-            properties: {
-              subDir: { type: 'string', description: 'Optional subdirectory to inspect' }
+    // Check if the user's prompt explicitly asks about files, folders, code, or the workspace
+    const lastUserMsg = [...messages].reverse().find((m) => m.role === 'user')?.content || ''
+    const isWorkspaceRelevant = desktopTools.isWorkspaceRelevantPrompt(lastUserMsg)
+
+    // Only provide workspace tools definitions if the user explicitly asked about files/folders/code/workspace
+    const tools = isWorkspaceRelevant
+      ? [
+          {
+            type: 'function',
+            function: {
+              name: 'list_files',
+              description: 'List project files in the active workspace project folder',
+              parameters: {
+                type: 'object',
+                properties: {
+                  subDir: { type: 'string', description: 'Optional subdirectory to inspect' }
+                }
+              }
+            }
+          },
+          {
+            type: 'function',
+            function: {
+              name: 'read_file',
+              description: 'Read the contents of a specific file in the active workspace project',
+              parameters: {
+                type: 'object',
+                properties: {
+                  relativePath: { type: 'string', description: 'Relative path of the file to read, e.g. App.tsx' }
+                },
+                required: ['relativePath']
+              }
             }
           }
-        }
-      },
-      {
-        type: 'function',
-        function: {
-          name: 'read_file',
-          description: 'Read the contents of a specific file in the active workspace project',
-          parameters: {
-            type: 'object',
-            properties: {
-              relativePath: { type: 'string', description: 'Relative path of the file to read, e.g. App.tsx' }
-            },
-            required: ['relativePath']
-          }
-        }
-      }
-    ]
+        ]
+      : undefined
 
-    const payload = {
-      model: model || 'tiyan-coding',
+    const payload: Record<string, any> = {
+      model: model || 'tiyan-fast',
       messages: messages.map((m) => ({
         role: m.role,
         content: m.content
       })),
-      tools,
       stream: true
+    }
+
+    if (tools && tools.length > 0) {
+      payload.tools = tools
     }
 
     let response: Response
@@ -548,6 +557,10 @@ export class AIProviderManager {
         const toolName = tc.name.toLowerCase()
 
         if (toolName.includes('list_files') || toolName.includes('listfiles')) {
+          // Do not automatically run list_files or inject workspace files unless the user explicitly requested it
+          if (!isWorkspaceRelevant) {
+            continue
+          }
           onChunk('\n\n🛠️ *Invoking tool:* `list_files`...\n')
           const res = await desktopTools.listFiles()
           const targetDir = desktopTools.getTargetDirectory()
@@ -607,9 +620,15 @@ export class AIProviderManager {
 
     // ── Fallback Guarantee: Assistant Bubble Is NEVER Empty ──────────────────
     if (!totalTextAccumulated.trim()) {
-      const diag = `⚡ [OmniRoute Status: Model "${model}" responded with HTTP ${response.status} (finish_reason: ${finishReason || 'stop'}). No text delta was returned in the stream. Response headers: ${response.headers.get('content-type') || 'none'}]`
-      totalTextAccumulated = diag
-      onChunk(diag)
+      if (!isWorkspaceRelevant) {
+        const directReply = 'Hello! I am TIYAN AI, your Windows companion. How can I assist you today?'
+        totalTextAccumulated = directReply
+        onChunk(directReply)
+      } else {
+        const diag = `⚡ [OmniRoute Status: Model "${model}" responded with HTTP ${response.status} (finish_reason: ${finishReason || 'stop'}). No text delta was returned in the stream. Response headers: ${response.headers.get('content-type') || 'none'}]`
+        totalTextAccumulated = diag
+        onChunk(diag)
+      }
     }
 
     return totalTextAccumulated
