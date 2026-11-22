@@ -80,23 +80,6 @@ export default function SettingsTab({
     }
   }
 
-  const handleSetAshuAITosh = async (): Promise<void> => {
-    const candidate = 'C:\\Users\\Lenovo\\Desktop\\AshuAItosh-source'
-    try {
-      const res = await window.tiyan.workspace.setTargetDirectory(candidate)
-      if (res.success) {
-        setWorkspacePath(res.path)
-        onUpdateSettings({ ...settings, targetProjectPath: res.path })
-        setWorkspaceStatus(`Workspace linked to AshuAITosh: ${res.path}`)
-      } else {
-        setWorkspaceStatus(`Warning: ${res.error}`)
-      }
-    } catch (err: any) {
-      setWorkspaceStatus(`Error: ${err.message}`)
-    }
-    setTimeout(() => setWorkspaceStatus(null), 5000)
-  }
-
   const handleTestConnection = async (): Promise<void> => {
     setTesting(true)
     setTestStatus(null)
@@ -115,7 +98,7 @@ export default function SettingsTab({
     <div className="flex-1 flex flex-col p-6 overflow-y-auto gap-6 bg-navy-900">
       <div>
         <h2 className="text-xl font-bold text-slate-100">Application Settings &amp; Preferences</h2>
-        <p className="text-xs text-slate-400">Configure OmniRoute authentication, AshuAITosh workspace, and appearance.</p>
+        <p className="text-xs text-slate-400">Configure OmniRoute authentication, workspace folder, and appearance.</p>
       </div>
 
       {/* OmniRoute Authentication Card */}
@@ -174,7 +157,7 @@ export default function SettingsTab({
           <div>
             <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-400">Project Workspace Target</h3>
             <p className="text-[11px] text-slate-400 mt-0.5">
-              Target folder for file reading, code editing, and running commands (for AshuAITosh React/Vite project).
+              Target folder for file inspection, code editing, and running commands via workspace tools.
             </p>
           </div>
           <span className="text-[10px] font-mono text-cyan-400 bg-cyan-500/10 px-2 py-0.5 rounded border border-cyan-500/20">
@@ -192,16 +175,9 @@ export default function SettingsTab({
           <div className="flex gap-2 w-full sm:w-auto flex-shrink-0">
             <button
               onClick={handleSelectWorkspace}
-              className="px-4 py-2.5 rounded-xl text-xs font-semibold bg-navy-700 hover:bg-navy-600 text-slate-200 border border-navy-600 transition-colors flex items-center gap-1.5 whitespace-nowrap"
-            >
-              <span>📁 Browse Folder</span>
-            </button>
-            <button
-              onClick={handleSetAshuAITosh}
               className="px-4 py-2.5 rounded-xl text-xs font-semibold bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-300 border border-cyan-500/30 transition-colors flex items-center gap-1.5 whitespace-nowrap"
-              title="Quickly point to AshuAITosh on Desktop"
             >
-              <span>🚀 AshuAITosh</span>
+              <span>📁 Select Workspace Folder</span>
             </button>
           </div>
         </div>

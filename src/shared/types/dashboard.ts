@@ -38,7 +38,7 @@ export interface AppSettings {
   omniRouteModel: string
   omniRouteApiKey?: string
   targetProjectPath?: string
-  voiceEngine: 'whisper' | 'system-speech' | 'browser'
+  voiceEngine: 'whisper' | 'system-speech' | 'browser' | 'omniroute-stt'
   ttsEngine: 'piper' | 'web-speech'
   voiceSpeed: number
   autoSpeak: boolean

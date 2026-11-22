@@ -159,9 +159,26 @@ ipcMain.handle(
           : ''
 
       const workspacePath = desktopTools.getTargetDirectory()
-      const workspaceContext = workspacePath
-        ? `\n\nActive Project Workspace: ${workspacePath}\nYou have access to workspace inspection and code tools. If modifying files or running commands, describe what you will do so the user can review and approve.`
-        : ''
+      const lastUserMsg = [...messages].reverse().find((m) => m.role === 'user')?.content?.toLowerCase() || ''
+      const isWorkspaceRelevant =
+        lastUserMsg.includes('workspace') ||
+        lastUserMsg.includes('project') ||
+        lastUserMsg.includes('file') ||
+        lastUserMsg.includes('code') ||
+        lastUserMsg.includes('build') ||
+        lastUserMsg.includes('git') ||
+        lastUserMsg.includes('read') ||
+        lastUserMsg.includes('write') ||
+        lastUserMsg.includes('patch') ||
+        lastUserMsg.includes('edit') ||
+        lastUserMsg.includes('inspect') ||
+        lastUserMsg.includes('directory') ||
+        lastUserMsg.includes('folder')
+
+      let workspaceContext = ''
+      if (workspacePath && isWorkspaceRelevant) {
+        workspaceContext = `\n\nActive Project Workspace: ${workspacePath}\nYou have access to workspace inspection and code tools. If modifying files or running commands, describe what you will do so the user can review and approve.`
+      }
 
       const enhancedMessages = messages.map((m) => {
         if (m.role === 'system') {
@@ -173,7 +190,7 @@ ipcMain.handle(
       if (!enhancedMessages.some((m) => m.role === 'system')) {
         enhancedMessages.unshift({
           role: 'system',
-          content: `You are TIYAN AI, a secure Windows 11 desktop companion and full-stack software engineer.${memoryContext}${workspaceContext}`
+          content: `You are TIYAN, a fast, intelligent Windows 11 Jarvis-style desktop assistant. You assist with general desktop tasks, queries, voice commands, system automation, and coding in the workspace when requested.${memoryContext}${workspaceContext}`
         })
       }
 
@@ -210,7 +227,7 @@ ipcMain.handle('memory:get-memories', () => memoryService.getMemories())
 ipcMain.handle('memory:save-memory', (_, mem) => memoryService.saveMemory(mem))
 ipcMain.handle('memory:delete-memory', (_, id) => memoryService.deleteMemory(id))
 
-// ─── IPC Handlers: Push-to-Talk Speech Recognition & TTS ─────────────────────
+// ─── IPC Handlers: Voice & Speech (Continuous VAD, OmniRoute STT, TTS, Barge-In) ──
 ipcMain.handle('tiyan:voice:listen', async (_, timeoutSeconds?: number) => {
   return await voiceService.listen(timeoutSeconds || 6)
 })
@@ -219,7 +236,21 @@ ipcMain.handle('speech:speak', async (_, text: string, rate?: number) => {
   return await voiceService.speak(text, rate || 1.0)
 })
 
-// ─── IPC Handlers: Workspace Code Tools (AshuAITosh & Windows) ───────────────
+ipcMain.handle('tiyan:voice:speak', async (_, text: string, rate?: number) => {
+  return await voiceService.speak(text, rate || 1.0)
+})
+
+ipcMain.handle('tiyan:voice:stop', () => {
+  voiceService.stop()
+  return { success: true }
+})
+
+ipcMain.handle('tiyan:voice:transcribe', async (_, arrayBuffer: ArrayBuffer, mimeType?: string) => {
+  const buffer = Buffer.from(arrayBuffer)
+  return await voiceService.transcribeAudio(buffer, mimeType || 'audio/webm')
+})
+
+// ─── IPC Handlers: Workspace Code Tools ───────────────────────────────────────────
 ipcMain.handle('workspace:select-directory', async () => {
   return await desktopTools.selectDirectory(mainWindow)
 })

@@ -8,6 +8,7 @@ import StatusTab from './components/StatusTab'
 import MemoryTab from './components/MemoryTab'
 import VoiceTab from './components/VoiceTab'
 import SettingsTab from './components/SettingsTab'
+import ErrorBoundary from './components/ErrorBoundary'
 import {
   Conversation,
   MemoryItem,
@@ -17,6 +18,10 @@ import {
 
 export default function App(): React.JSX.Element {
   const [activeTab, setActiveTab] = useState('dashboard')
+  const [pendingAutoTrigger, setPendingAutoTrigger] = useState<{
+    prompt: string
+    fromVoice: boolean
+  } | null>(null)
 
   // Real system telemetry state
   const [telemetry, setTelemetry] = useState<SystemTelemetry>({
@@ -58,11 +63,11 @@ export default function App(): React.JSX.Element {
     theme: 'navy',
     activeProvider: 'omniroute',
     ollamaModel: 'qwen2.5-coder:3b',
-    omniRouteModel: 'tiyan-coding',
-    voiceEngine: 'system-speech',
+    omniRouteModel: 'tiyan-fast',
+    voiceEngine: 'omniroute-stt',
     ttsEngine: 'web-speech',
     voiceSpeed: 1.0,
-    autoSpeak: true,
+    autoSpeak: false,
     soundEffects: true
   })
 
@@ -85,15 +90,15 @@ export default function App(): React.JSX.Element {
           const initialConv: Conversation = {
             id: '1',
             title: 'TIYAN AI Assistant Session',
-            model: 'tiyan-coding',
+            model: 'tiyan-fast',
             updatedAt: 'Just now',
             messages: [
               {
                 id: 'm1',
                 role: 'assistant',
-                content: 'Hello! Tiyan is online. OmniRoute and Ollama AI providers are configured, and AshuAITosh workspace tools are ready. How may I assist you today?',
+                content: 'Hello! I am TIYAN, your Windows 11 desktop assistant. How may I assist you today?',
                 timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-                model: 'tiyan-coding'
+                model: 'tiyan-fast'
               }
             ]
           }
@@ -129,8 +134,8 @@ export default function App(): React.JSX.Element {
             {
               id: '3',
               category: 'preference',
-              key: 'target_project',
-              value: 'AshuAITosh (React/Vite)',
+              key: 'assistant_role',
+              value: 'Windows 11 Jarvis Desktop Voice & Task Assistant',
               updatedAt: 'Persisted'
             }
           ]
@@ -186,7 +191,7 @@ export default function App(): React.JSX.Element {
     setActiveTab('chat')
   }
 
-  const handleQuickChat = (prompt: string): void => {
+  const handleQuickChat = (prompt: string, fromVoice: boolean = false): void => {
     const activeModel =
       settings.activeProvider === 'ollama' ? settings.ollamaModel : settings.omniRouteModel
     const newConv: Conversation = {
@@ -207,6 +212,7 @@ export default function App(): React.JSX.Element {
     setConversations(updated)
     setCurrentConversationId(newConv.id)
     window.tiyan.memory.saveConversation(newConv)
+    setPendingAutoTrigger({ prompt, fromVoice })
     setActiveTab('chat')
   }
 
@@ -243,51 +249,55 @@ export default function App(): React.JSX.Element {
       />
 
       <div className="flex-1 flex overflow-hidden">
-        {activeTab === 'dashboard' && (
-          <DashboardTab
-            telemetry={telemetry}
-            settings={settings}
-            onNavigateTab={setActiveTab}
-            onQuickChat={handleQuickChat}
-          />
-        )}
-        {activeTab === 'chat' && (
-          <ChatTab
-            currentConversation={currentConversation}
-            onUpdateConversation={handleUpdateConversation}
-            settings={settings}
-            onUpdateSettings={setSettings}
-          />
-        )}
-        {activeTab === 'history' && (
-          <HistoryTab
-            conversations={conversations}
-            currentConversationId={currentConversationId}
-            onSelectConversation={(id) => {
-              setCurrentConversationId(id)
-              setActiveTab('chat')
-            }}
-            onDeleteConversation={handleDeleteConversation}
-            onNewConversation={handleNewConversation}
-          />
-        )}
-        {activeTab === 'models' && (
-          <ModelsTab settings={settings} onUpdateSettings={setSettings} />
-        )}
-        {activeTab === 'status' && <StatusTab telemetry={telemetry} />}
-        {activeTab === 'memory' && (
-          <MemoryTab
-            memories={memories}
-            onAddMemory={handleAddMemory}
-            onDeleteMemory={handleDeleteMemory}
-          />
-        )}
-        {activeTab === 'voice' && (
-          <VoiceTab settings={settings} onUpdateSettings={setSettings} />
-        )}
-        {activeTab === 'settings' && (
-          <SettingsTab settings={settings} onUpdateSettings={setSettings} />
-        )}
+        <ErrorBoundary fallbackTitle="View Encountered an Error">
+          {activeTab === 'dashboard' && (
+            <DashboardTab
+              telemetry={telemetry}
+              settings={settings}
+              onNavigateTab={setActiveTab}
+              onQuickChat={handleQuickChat}
+            />
+          )}
+          {activeTab === 'chat' && (
+            <ChatTab
+              currentConversation={currentConversation}
+              onUpdateConversation={handleUpdateConversation}
+              settings={settings}
+              onUpdateSettings={setSettings}
+              autoTrigger={pendingAutoTrigger}
+              onClearAutoTrigger={() => setPendingAutoTrigger(null)}
+            />
+          )}
+          {activeTab === 'history' && (
+            <HistoryTab
+              conversations={conversations}
+              currentConversationId={currentConversationId}
+              onSelectConversation={(id) => {
+                setCurrentConversationId(id)
+                setActiveTab('chat')
+              }}
+              onDeleteConversation={handleDeleteConversation}
+              onNewConversation={handleNewConversation}
+            />
+          )}
+          {activeTab === 'models' && (
+            <ModelsTab settings={settings} onUpdateSettings={setSettings} />
+          )}
+          {activeTab === 'status' && <StatusTab telemetry={telemetry} />}
+          {activeTab === 'memory' && (
+            <MemoryTab
+              memories={memories}
+              onAddMemory={handleAddMemory}
+              onDeleteMemory={handleDeleteMemory}
+            />
+          )}
+          {activeTab === 'voice' && (
+            <VoiceTab settings={settings} onUpdateSettings={setSettings} />
+          )}
+          {activeTab === 'settings' && (
+            <SettingsTab settings={settings} onUpdateSettings={setSettings} />
+          )}
+        </ErrorBoundary>
       </div>
     </div>
   )

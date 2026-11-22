@@ -1,7 +1,8 @@
-import React, { useState } from 'react'
+import React, { useState, useRef } from 'react'
 import { motion } from 'framer-motion'
 import { AppSettings } from '@shared/types/dashboard'
 import Waveform from './Waveform'
+import { startVoiceRecording, VoiceRecorderController } from '../utils/audioRecorder'
 
 interface VoiceTabProps {
   settings: AppSettings
@@ -12,28 +13,39 @@ export default function VoiceTab({
   settings,
   onUpdateSettings
 }: VoiceTabProps): React.JSX.Element {
+  const voiceSpeed = settings.voiceSpeed ?? 1.0
+  const voiceEngine = settings.voiceEngine ?? 'omniroute-stt'
+  const ttsEngine = settings.ttsEngine ?? 'web-speech'
+  const autoSpeak = settings.autoSpeak ?? false
+
   const [isPlayingTest, setIsPlayingTest] = useState(false)
   const [isListeningTest, setIsListeningTest] = useState(false)
   const [listenResult, setListenResult] = useState<string | null>(null)
-  const [testText, setTestText] = useState('Hello! Tiyan is online. Voice synthesis and Windows speech engine are fully operational.')
+  const [testText, setTestText] = useState('Hello! I am TIYAN, your Windows 11 desktop companion. Voice synthesis is fully operational.')
+  const activeRecorderRef = useRef<VoiceRecorderController | null>(null)
 
   const handleTestAudio = async (): Promise<void> => {
     setIsPlayingTest(true)
+    handleStopSpeaking()
     try {
-      // Try Web Speech first
       if ('speechSynthesis' in window) {
         window.speechSynthesis.cancel()
         const utterance = new SpeechSynthesisUtterance(testText)
-        utterance.rate = settings.voiceSpeed
+        utterance.rate = voiceSpeed
         utterance.onstart = () => setIsPlayingTest(true)
         utterance.onend = () => setIsPlayingTest(false)
         utterance.onerror = () => {
-          // fallback to PowerShell IPC speech
-          window.tiyan.voice.speak(testText, settings.voiceSpeed).finally(() => setIsPlayingTest(false))
+          if (window.tiyan?.voice?.speak) {
+            window.tiyan.voice.speak(testText, voiceSpeed).finally(() => setIsPlayingTest(false))
+          } else {
+            setIsPlayingTest(false)
+          }
         }
         window.speechSynthesis.speak(utterance)
+      } else if (window.tiyan?.voice?.speak) {
+        await window.tiyan.voice.speak(testText, voiceSpeed)
+        setIsPlayingTest(false)
       } else {
-        await window.tiyan.voice.speak(testText, settings.voiceSpeed)
         setIsPlayingTest(false)
       }
     } catch {
@@ -45,25 +57,78 @@ export default function VoiceTab({
     if ('speechSynthesis' in window) {
       window.speechSynthesis.cancel()
     }
+    if (window.tiyan?.voice?.stop) {
+      window.tiyan.voice.stop().catch(() => {})
+    }
     setIsPlayingTest(false)
   }
 
   const handleTestSpeechRecognition = async (): Promise<void> => {
+    // If already listening, stop
+    if (isListeningTest && activeRecorderRef.current) {
+      await activeRecorderRef.current.stop()
+      return
+    }
+
+    handleStopSpeaking()
     setIsListeningTest(true)
-    setListenResult('Listening via Windows System.Speech (6s)... Please speak into your microphone.')
+
+    if (voiceEngine === 'system-speech') {
+      setListenResult('Listening via Windows System.Speech (6s)... Speak into your microphone.')
+      try {
+        const res = await window.tiyan.voice.listen(6)
+        setIsListeningTest(false)
+        if (res.success && res.text) {
+          setListenResult(`✅ Transcribed: "${res.text}"`)
+        } else if (res.error) {
+          setListenResult(`⚠️ Recognition Notice: ${res.error}`)
+        } else {
+          setListenResult('ℹ️ No speech detected during the 6-second window.')
+        }
+      } catch (err: any) {
+        setIsListeningTest(false)
+        setListenResult(`❌ Speech error: ${err.message || err}`)
+      }
+      return
+    }
+
+    // Default: Continuous VAD recording with OmniRoute STT
+    setListenResult('🎙️ Listening... Speak naturally (stops after 1.4s of silence).')
     try {
-      const res = await window.tiyan.voice.listen(6)
+      const recorder = await startVoiceRecording({
+        silenceThreshold: 14,
+        silenceTimeoutMs: 1400,
+        onSpeechDetected: () => setListenResult('🎙️ Voice detected... recording (stops on silence)'),
+        onVolumeChange: () => {}
+      })
+      activeRecorderRef.current = recorder
+
+      const recording = await recorder.resultPromise
+      activeRecorderRef.current = null
       setIsListeningTest(false)
+
+      if (!recording.blob || recording.blob.size < 100) {
+        setListenResult('ℹ️ No audio captured. Please check microphone permissions.')
+        return
+      }
+
+      setListenResult('⚡ Sending audio to OmniRoute STT for transcription...')
+      const arrayBuffer = await recording.blob.arrayBuffer()
+      const res = await window.tiyan.voice.transcribe(arrayBuffer, recording.blob.type)
+
       if (res.success && res.text) {
         setListenResult(`✅ Transcribed: "${res.text}"`)
-      } else if (res.error) {
-        setListenResult(`⚠️ Recognition Notice: ${res.error}`)
       } else {
-        setListenResult('ℹ️ No speech detected during the 6-second window.')
+        setListenResult(`⚠️ ${res.error || 'OmniRoute STT was unreachable at localhost:20128.'}`)
       }
     } catch (err: any) {
+      activeRecorderRef.current = null
       setIsListeningTest(false)
-      setListenResult(`❌ Speech error: ${err.message || err}`)
+      if (err.message?.includes('cancelled')) {
+        setListenResult(null)
+      } else {
+        setListenResult(`❌ Microphone error: ${err.message || err}`)
+      }
     }
   }
 
@@ -71,7 +136,7 @@ export default function VoiceTab({
     <div className="flex-1 flex flex-col p-6 overflow-y-auto gap-6 bg-navy-900">
       <div>
         <h2 className="text-xl font-bold text-slate-100">Voice System &amp; Speech Configuration</h2>
-        <p className="text-xs text-slate-400">Configure offline Windows speech recognition and speech synthesis.</p>
+        <p className="text-xs text-slate-400">Configure continuous speech recognition (OmniRoute STT), speech synthesis, and voice speed.</p>
       </div>
 
       {/* Voice Engine Cards */}
@@ -81,16 +146,21 @@ export default function VoiceTab({
           <div className="flex items-center justify-between">
             <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-400">Speech-to-Text (STT)</h3>
             <span className="text-[10px] font-mono text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded border border-emerald-500/20">
-              Offline Native
+              Continuous VAD
             </span>
           </div>
 
           <div className="flex flex-col gap-3">
             {[
               {
+                id: 'omniroute-stt',
+                name: 'OmniRoute STT (Continuous VAD)',
+                desc: 'Web Audio MediaRecorder with 1.4s silence auto-stop and OmniRoute Whisper transcription.'
+              },
+              {
                 id: 'system-speech',
-                name: 'Windows System.Speech (Active Engine)',
-                desc: 'Built-in Windows native dictation engine via PowerShell IPC. No cloud or internet required.'
+                name: 'Windows System.Speech (Offline Native)',
+                desc: 'Built-in Windows native dictation engine via PowerShell IPC. No cloud required.'
               },
               {
                 id: 'whisper',
@@ -102,7 +172,7 @@ export default function VoiceTab({
                 key={eng.id}
                 onClick={() => onUpdateSettings({ ...settings, voiceEngine: eng.id as any })}
                 className={`p-3.5 rounded-xl border cursor-pointer transition-all flex items-center justify-between ${
-                  settings.voiceEngine === eng.id || (eng.id === 'system-speech' && settings.voiceEngine !== 'whisper')
+                  voiceEngine === eng.id
                     ? 'bg-cyan-500/10 border-cyan-500 text-cyan-300'
                     : 'bg-navy-900/60 border-navy-700 text-slate-400 hover:border-slate-600'
                 }`}
@@ -111,7 +181,7 @@ export default function VoiceTab({
                   <div className="text-xs font-bold text-slate-200">{eng.name}</div>
                   <div className="text-[11px] text-slate-500">{eng.desc}</div>
                 </div>
-                {(settings.voiceEngine === eng.id || (eng.id === 'system-speech' && settings.voiceEngine !== 'whisper')) && (
+                {voiceEngine === eng.id && (
                   <span className="text-xs font-mono bg-cyan-500/20 text-cyan-300 px-2.5 py-1 rounded-full border border-cyan-500/30">
                     Active
                   </span>
@@ -126,16 +196,15 @@ export default function VoiceTab({
               <span className="text-xs text-slate-300 font-medium">Test Microphone Input</span>
               <motion.button
                 onClick={handleTestSpeechRecognition}
-                disabled={isListeningTest}
                 className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all ${
                   isListeningTest
                     ? 'bg-red-500/20 text-red-300 border border-red-500/40 animate-pulse'
                     : 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 hover:bg-cyan-500/30'
                 }`}
-                whileHover={!isListeningTest ? { scale: 1.02 } : {}}
-                whileTap={!isListeningTest ? { scale: 0.98 } : {}}
+                whileHover={{ scale: 1.02 }}
+                whileTap={{ scale: 0.98 }}
               >
-                {isListeningTest ? '🎙️ Listening (6s)...' : '🎙️ Test Mic Now'}
+                {isListeningTest ? '🎙️ Listening (Speak)...' : '🎙️ Test Mic Now'}
               </motion.button>
             </div>
             {listenResult && (
@@ -164,7 +233,7 @@ export default function VoiceTab({
                 key={eng.id}
                 onClick={() => onUpdateSettings({ ...settings, ttsEngine: eng.id as any })}
                 className={`p-3.5 rounded-xl border cursor-pointer transition-all flex items-center justify-between ${
-                  settings.ttsEngine === eng.id
+                  ttsEngine === eng.id
                     ? 'bg-cyan-500/10 border-cyan-500 text-cyan-300'
                     : 'bg-navy-900/60 border-navy-700 text-slate-400 hover:border-slate-600'
                 }`}
@@ -173,7 +242,7 @@ export default function VoiceTab({
                   <div className="text-xs font-bold text-slate-200">{eng.name}</div>
                   <div className="text-[11px] text-slate-500">{eng.desc}</div>
                 </div>
-                {settings.ttsEngine === eng.id && (
+                {ttsEngine === eng.id && (
                   <span className="text-xs font-mono bg-cyan-500/20 text-cyan-300 px-2.5 py-1 rounded-full border border-cyan-500/30">
                     Active
                   </span>
@@ -193,15 +262,15 @@ export default function VoiceTab({
             <div className="flex flex-col gap-1.5">
               <div className="flex justify-between text-xs">
                 <span className="text-slate-300 font-medium">Voice Speed</span>
-                <span className="text-cyan-400 font-mono">{settings.voiceSpeed}x</span>
+                <span className="text-cyan-400 font-mono">{voiceSpeed}x</span>
               </div>
               <input
                 type="range"
                 min="0.5"
                 max="2.0"
                 step="0.1"
-                value={settings.voiceSpeed}
-                onChange={(e) => onUpdateSettings({ ...settings, voiceSpeed: parseFloat(e.target.value) })}
+                value={voiceSpeed}
+                onChange={(e) => onUpdateSettings({ ...settings, voiceSpeed: parseFloat(e.target.value) || 1.0 })}
                 className="accent-cyan-400 cursor-pointer"
               />
             </div>
@@ -219,11 +288,11 @@ export default function VoiceTab({
             <div className="flex items-center justify-between">
               <div>
                 <div className="text-xs font-medium text-slate-200">Auto-Speak AI Responses</div>
-                <div className="text-[10px] text-slate-500">Read assistant replies aloud with speech synthesis</div>
+                <div className="text-[10px] text-slate-500">Read assistant replies aloud with speech synthesis (spoken requests are always read)</div>
               </div>
               <input
                 type="checkbox"
-                checked={settings.autoSpeak}
+                checked={autoSpeak}
                 onChange={(e) => onUpdateSettings({ ...settings, autoSpeak: e.target.checked })}
                 className="w-4 h-4 accent-cyan-500 rounded cursor-pointer"
               />

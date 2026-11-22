@@ -1,4 +1,5 @@
 import { execFile, ChildProcess } from 'child_process'
+import { aiProviderManager } from './aiProvider'
 
 export interface VoiceListenResponse {
   success: boolean
@@ -8,11 +9,13 @@ export interface VoiceListenResponse {
 
 export class VoiceService {
   private currentProcess: ChildProcess | null = null
+  private currentSpeakProcess: ChildProcess | null = null
 
   /**
-      * Run offline text-to-speech using Windows PowerShell System.Speech.Synthesis
+   * Run offline text-to-speech using Windows PowerShell System.Speech.Synthesis
    */
   async speak(text: string, rate: number = 1.0): Promise<{ success: boolean; error?: string }> {
+    this.stopSpeaking()
     const cleanText = (text || '').replace(/"/g, '`"').trim()
     if (!cleanText) return { success: true }
 
@@ -35,7 +38,7 @@ try {
 `
 
     return new Promise((resolve) => {
-      execFile(
+      const ps = execFile(
         'powershell.exe',
         ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', script],
         {
@@ -44,6 +47,7 @@ try {
           encoding: 'utf-8'
         },
         (error, _stdout, stderr) => {
+          this.currentSpeakProcess = null
           if (error) {
             resolve({ success: false, error: stderr?.trim() || error.message })
           } else {
@@ -51,14 +55,36 @@ try {
           }
         }
       )
+      this.currentSpeakProcess = ps
     })
+  }
+
+  /**
+   * Stop any active speech synthesis output
+   */
+  stopSpeaking(): void {
+    if (this.currentSpeakProcess) {
+      try {
+        this.currentSpeakProcess.kill()
+      } catch {
+        // ignore
+      }
+      this.currentSpeakProcess = null
+    }
+  }
+
+  /**
+   * Stop all active voice operations (listening and speaking) - Jarvis Barge-In
+   */
+  stop(): void {
+    this.cancel()
+    this.stopSpeaking()
   }
 
   /**
    * Run offline push-to-talk speech recognition using Windows' built-in System.Speech.Recognition
    */
   async listen(timeoutSeconds: number = 6): Promise<VoiceListenResponse> {
-    // If a listening process is already active, stop it
     if (this.currentProcess) {
       try {
         this.currentProcess.kill()
@@ -139,6 +165,62 @@ try {
         // ignore
       }
       this.currentProcess = null
+    }
+  }
+
+  /**
+   * Transcribe recorded audio using OmniRoute STT (POST /v1/audio/transcriptions)
+   */
+  async transcribeAudio(
+    audioBuffer: Buffer,
+    mimeType: string = 'audio/webm'
+  ): Promise<{ success: boolean; text?: string; error?: string }> {
+    const apiKey = aiProviderManager.getApiKey()
+    const url = 'http://localhost:20128/v1/audio/transcriptions'
+
+    try {
+      const formData = new FormData()
+      const blob = new Blob([audioBuffer], { type: mimeType })
+      formData.append('file', blob, 'audio.webm')
+      formData.append('model', 'whisper-1')
+
+      const headers: Record<string, string> = {}
+      if (apiKey) {
+        headers['Authorization'] = `Bearer ${apiKey}`
+      }
+
+      const res = await fetch(url, {
+        method: 'POST',
+        headers,
+        body: formData
+      })
+
+      if (!res.ok) {
+        const errText = await res.text().catch(() => '')
+        return {
+          success: false,
+          error: `OmniRoute STT error (HTTP ${res.status}): ${errText || res.statusText}`
+        }
+      }
+
+      const data = (await res.json()) as any
+      const text = data?.text || data?.transcript || ''
+      if (!text.trim()) {
+        return {
+          success: false,
+          error: 'No speech recognized in audio.'
+        }
+      }
+
+      return {
+        success: true,
+        text: text.trim()
+      }
+    } catch (err: any) {
+      return {
+        success: false,
+        error: `OmniRoute STT unreachable: ${err.message || 'Connection failed'}. Ensure OmniRoute is running on port 20128.`
+      }
     }
   }
 }

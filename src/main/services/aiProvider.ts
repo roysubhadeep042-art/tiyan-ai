@@ -287,7 +287,7 @@ export class AIProviderManager {
         type: 'function',
         function: {
           name: 'list_files',
-          description: 'List project files in the active workspace project (e.g. AshuAITosh React/Vite source)',
+          description: 'List project files in the active workspace project folder',
           parameters: {
             type: 'object',
             properties: {

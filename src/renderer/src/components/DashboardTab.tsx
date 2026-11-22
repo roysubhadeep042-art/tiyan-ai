@@ -1,15 +1,16 @@
-import React, { useState } from 'react'
+import React, { useState, useRef } from 'react'
 import { motion } from 'framer-motion'
 import OrbVisualizer from './OrbVisualizer'
 import Waveform from './Waveform'
 import StatusIndicator from './StatusIndicator'
 import { SystemTelemetry, AppSettings } from '@shared/types/dashboard'
+import { startVoiceRecording, VoiceRecorderController } from '../utils/audioRecorder'
 
 interface DashboardTabProps {
   telemetry: SystemTelemetry
   settings: AppSettings
   onNavigateTab: (tab: string) => void
-  onQuickChat: (prompt: string) => void
+  onQuickChat: (prompt: string, fromVoice?: boolean) => void
 }
 
 export default function DashboardTab({
@@ -22,32 +23,70 @@ export default function DashboardTab({
   const [quickInput, setQuickInput] = useState('')
   const [speechStatus, setSpeechStatus] = useState<string | null>(null)
   const [isSpeaking, setIsSpeaking] = useState(false)
+  const activeRecorderRef = useRef<VoiceRecorderController | null>(null)
 
-  // Native Offline Windows Push-to-Talk Speech Recognition
+  // Continuous MediaRecorder + OmniRoute STT with 1.4s Silence Detection (VAD)
   const handlePushToTalk = async (): Promise<void> => {
-    if (voiceActive) {
-      setVoiceActive(false)
-      setSpeechStatus(null)
+    // If already recording, stop manually
+    if (voiceActive && activeRecorderRef.current) {
+      setSpeechStatus('⚡ Processing speech...')
+      await activeRecorderRef.current.stop()
       return
     }
 
+    // Jarvis Barge-In Interruption
+    if ('speechSynthesis' in window) {
+      window.speechSynthesis.cancel()
+    }
+    if (window.tiyan?.voice?.stop) {
+      window.tiyan.voice.stop().catch(() => {})
+    }
+    setIsSpeaking(false)
+
     setVoiceActive(true)
-    setSpeechStatus('🎙️ Listening via Windows Speech Engine (6s)... Speak now.')
+    setSpeechStatus('🎙️ Listening... Speak naturally (stops on 1.4s silence)')
 
     try {
-      const res = await window.tiyan.voice.listen(6)
+      const recorder = await startVoiceRecording({
+        silenceThreshold: 14,
+        silenceTimeoutMs: 1400,
+        onSpeechDetected: () => setSpeechStatus('🎙️ Speech detected... listening'),
+        onVolumeChange: () => {}
+      })
+      activeRecorderRef.current = recorder
+
+      const recording = await recorder.resultPromise
+      activeRecorderRef.current = null
       setVoiceActive(false)
+
+      if (!recording.blob || recording.blob.size < 100) {
+        setSpeechStatus('ℹ️ No audio captured. Try speaking closer to your mic.')
+        return
+      }
+
+      setSpeechStatus('⚡ Transcribing audio via OmniRoute STT...')
+      const arrayBuffer = await recording.blob.arrayBuffer()
+      const res = await window.tiyan.voice.transcribe(arrayBuffer, recording.blob.type)
+
       if (res.success && res.text) {
         setQuickInput(res.text)
         setSpeechStatus(`Heard: "${res.text}"`)
-      } else if (res.error) {
-        setSpeechStatus(`Voice: ${res.error}`)
+        // Immediately trigger execution with fromVoice = true
+        onQuickChat(res.text, true)
       } else {
-        setSpeechStatus('No speech recognized. Try speaking closer to your mic.')
+        setSpeechStatus(
+          res.error ||
+            '⚠️ OmniRoute STT unreachable at localhost:20128. Ensure OmniRoute is running with Whisper or audio transcription enabled.'
+        )
       }
     } catch (err: any) {
+      activeRecorderRef.current = null
       setVoiceActive(false)
-      setSpeechStatus(`Microphone error: ${err.message || err}`)
+      if (err.message?.includes('cancelled')) {
+        setSpeechStatus(null)
+      } else {
+        setSpeechStatus(`Microphone error: ${err.message || err}`)
+      }
     }
   }
 
@@ -55,13 +94,16 @@ export default function DashboardTab({
     if ('speechSynthesis' in window) {
       window.speechSynthesis.cancel()
     }
+    if (window.tiyan?.voice?.stop) {
+      window.tiyan.voice.stop().catch(() => {})
+    }
     setIsSpeaking(false)
   }
 
   const handleQuickSubmit = (e: React.FormEvent): void => {
     e.preventDefault()
     if (!quickInput.trim()) return
-    onQuickChat(quickInput)
+    onQuickChat(quickInput, false)
     setQuickInput('')
   }
 
@@ -119,7 +161,7 @@ export default function DashboardTab({
                 whileHover={{ scale: 1.02 }}
                 whileTap={{ scale: 0.98 }}
               >
-                <span>{voiceActive ? '🎙️ Listening via Windows Speech...' : '🎙️ Push-to-Talk (Offline Mic)'}</span>
+                <span>{voiceActive ? '🎙️ Listening (auto-stops on silence)...' : '🎙️ Continuous Voice (OmniRoute STT)'}</span>
               </motion.button>
             </div>
 
@@ -197,7 +239,7 @@ export default function DashboardTab({
                 <span className="text-lg">💬</span>
                 <div>
                   <div className="text-xs font-semibold text-slate-200 group-hover:text-cyan-300">AI Chat &amp; Tools</div>
-                  <div className="text-[10px] text-slate-500">AshuAITosh workspace</div>
+                  <div className="text-[10px] text-slate-500">Desktop &amp; Workspace</div>
                 </div>
               </button>
 

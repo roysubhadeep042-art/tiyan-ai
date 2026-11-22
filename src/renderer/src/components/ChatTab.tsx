@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react'
+import React, { useState, useEffect, useRef } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import {
   Message,
@@ -13,16 +13,21 @@ interface ChatTabProps {
   onUpdateConversation: (conv: Conversation) => void
   settings: AppSettings
   onUpdateSettings: (settings: AppSettings) => void
+  autoTrigger?: { prompt: string; fromVoice: boolean } | null
+  onClearAutoTrigger?: () => void
 }
 
 export default function ChatTab({
   currentConversation,
   onUpdateConversation,
   settings,
-  onUpdateSettings
+  onUpdateSettings,
+  autoTrigger,
+  onClearAutoTrigger
 }: ChatTabProps): React.JSX.Element {
   const [inputMessage, setInputMessage] = useState('')
   const [isGenerating, setIsGenerating] = useState(false)
+  const spokenMessageIds = useRef<Set<string>>(new Set())
 
   // ── Workspace & Tools Panel State ──────────────────────────────────────────
   const [showToolsPanel, setShowToolsPanel] = useState(false)
@@ -90,17 +95,12 @@ export default function ChatTab({
     }
   }
 
-  const handleSetAshuAIToshPreset = async (): Promise<void> => {
-    const candidate = 'C:\\Users\\Lenovo\\Desktop\\AshuAItosh-source'
-    try {
-      const res = await window.tiyan.workspace.setTargetDirectory(candidate)
-      if (res.success) {
-        setActiveWorkspace(res.path)
-        onUpdateSettings({ ...settings, targetProjectPath: res.path })
-        handleRefreshFiles()
-      }
-    } catch (err) {
-      console.error('Error setting AshuAITosh preset:', err)
+  const handleStopSpeaking = (): void => {
+    if ('speechSynthesis' in window) {
+      window.speechSynthesis.cancel()
+    }
+    if (window.tiyan?.voice?.stop) {
+      window.tiyan.voice.stop().catch(() => {})
     }
   }
 
@@ -195,29 +195,46 @@ export default function ChatTab({
     })
   }
 
-  // ── Send Message & Real-time AI Stream ────────────────────────────────────
-  const handleSend = async (e: React.FormEvent): Promise<void> => {
-    e.preventDefault()
-    if (!inputMessage.trim() || isGenerating) return
+  // ── Auto-Trigger from Voice or Quick Prompts ─────────────────────────────
+  useEffect(() => {
+    if (autoTrigger && autoTrigger.prompt && !isGenerating) {
+      const promptText = autoTrigger.prompt
+      const fromVoice = autoTrigger.fromVoice
+      onClearAutoTrigger?.()
+      executeChatStream(promptText, fromVoice)
+    }
+  }, [autoTrigger, isGenerating])
 
-    const userMsg: Message = {
-      id: Date.now().toString(),
-      role: 'user',
-      content: inputMessage,
-      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+  // ── Core AI Chat Streaming Execution ──────────────────────────────────────
+  const executeChatStream = async (promptText: string, fromVoice: boolean = false): Promise<void> => {
+    const cleanPrompt = promptText.trim()
+    if (!cleanPrompt || isGenerating) return
+
+    // Barge-in: cancel any active speech
+    handleStopSpeaking()
+
+    let updatedMessages = [...currentConversation.messages]
+    const lastMsg = updatedMessages[updatedMessages.length - 1]
+
+    // If the conversation doesn't already end with this user message, add it
+    if (!lastMsg || lastMsg.role !== 'user' || lastMsg.content !== cleanPrompt) {
+      const userMsg: Message = {
+        id: Date.now().toString(),
+        role: 'user',
+        content: cleanPrompt,
+        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+      }
+      updatedMessages = [...updatedMessages, userMsg]
+      const updatedConv = {
+        ...currentConversation,
+        messages: updatedMessages,
+        model: activeModel,
+        updatedAt: 'Just now'
+      }
+      onUpdateConversation(updatedConv)
+      window.tiyan.memory.saveConversation(updatedConv)
     }
 
-    const updatedMessages = [...currentConversation.messages, userMsg]
-    const updatedConv = {
-      ...currentConversation,
-      messages: updatedMessages,
-      model: activeModel,
-      updatedAt: 'Just now'
-    }
-    onUpdateConversation(updatedConv)
-    window.tiyan.memory.saveConversation(updatedConv)
-
-    setInputMessage('')
     setIsGenerating(true)
 
     const assistantMsgId = (Date.now() + 1).toString()
@@ -298,18 +315,25 @@ export default function ChatTab({
         window.tiyan.memory.saveConversation(guaranteedConv)
         cleanup()
 
-        // Auto-Speak if enabled in settings
-        if (settings.autoSpeak && guaranteedContent.trim()) {
+        // Speak aloud ONLY when fromVoice is true OR user explicitly enabled autoSpeak,
+        // and guarded by spokenMessageIds Set so it NEVER speaks twice on re-renders
+        const shouldSpeak = (fromVoice || settings.autoSpeak) && guaranteedContent.trim()
+        if (shouldSpeak && !spokenMessageIds.current.has(assistantMsgId)) {
+          spokenMessageIds.current.add(assistantMsgId)
+          const rate = settings.voiceSpeed ?? 1.0
+
           if ('speechSynthesis' in window) {
             window.speechSynthesis.cancel()
             const utterance = new SpeechSynthesisUtterance(guaranteedContent)
-            utterance.rate = settings.voiceSpeed
+            utterance.rate = rate
             utterance.onerror = () => {
-              window.tiyan.voice.speak(guaranteedContent, settings.voiceSpeed)
+              if (window.tiyan?.voice?.speak) {
+                window.tiyan.voice.speak(guaranteedContent, rate).catch(() => {})
+              }
             }
             window.speechSynthesis.speak(utterance)
-          } else {
-            window.tiyan.voice.speak(guaranteedContent, settings.voiceSpeed)
+          } else if (window.tiyan?.voice?.speak) {
+            window.tiyan.voice.speak(guaranteedContent, rate).catch(() => {})
           }
         }
       }
@@ -396,6 +420,15 @@ export default function ChatTab({
     }
   }
 
+  // ── Send Message Form Handler ─────────────────────────────────────────────
+  const handleSend = async (e: React.FormEvent): Promise<void> => {
+    e.preventDefault()
+    if (!inputMessage.trim() || isGenerating) return
+    const textToSend = inputMessage
+    setInputMessage('')
+    await executeChatStream(textToSend, false)
+  }
+
   const filteredFiles = workspaceFiles.filter(
     (f) =>
       !fileSearch ||
@@ -441,7 +474,7 @@ export default function ChatTab({
             <span>Workspace &amp; Tools</span>
             {activeWorkspace && (
               <span className="hidden md:inline text-[10px] font-mono text-cyan-400 bg-cyan-500/10 px-1.5 py-0.5 rounded ml-1">
-                {activeWorkspace.split('\\').pop() || 'AshuAITosh'}
+                {activeWorkspace.split('\\').pop() || 'Workspace'}
               </span>
             )}
           </button>
@@ -476,7 +509,9 @@ export default function ChatTab({
           >
             {settings.activeProvider === 'omniroute' ? (
               <>
+                <option value="tiyan-fast">tiyan-fast</option>
                 <option value="tiyan-coding">tiyan-coding</option>
+                <option value="tiyan-reasoning">tiyan-reasoning</option>
                 <option value="claude-sonnet-4-6">claude-sonnet-4-6</option>
                 <option value="multiengine">multiengine</option>
               </>
@@ -505,12 +540,12 @@ export default function ChatTab({
                   Ask questions, inspect workspace code files, or run project commands with full user confirmation.
                 </p>
 
-                {/* Quick Prompts for Workspace */}
+                {/* Quick Prompts */}
                 <div className="flex flex-wrap gap-2 justify-center max-w-lg mt-2">
                   {[
-                    'Inspect the AshuAITosh project structure and list components',
-                    'How does Vite build and package our React application?',
-                    'Check git status and pending changes in AshuAITosh'
+                    'What can you do as my Windows 11 desktop assistant?',
+                    'Summarize active system telemetry and resources',
+                    'Inspect and list files in my project workspace'
                   ].map((p, idx) => (
                     <button
                       key={idx}
@@ -645,15 +680,7 @@ export default function ChatTab({
                 className="px-2.5 py-1 rounded-lg bg-navy-800 border border-navy-700 text-[11px] text-slate-300 hover:border-cyan-500 hover:text-cyan-300 transition-colors flex items-center gap-1"
               >
                 <span>📁</span>
-                <span>Browse Folder</span>
-              </button>
-              <button
-                onClick={handleSetAshuAIToshPreset}
-                className="px-2.5 py-1 rounded-lg bg-cyan-500/20 border border-cyan-500/40 text-[11px] text-cyan-300 hover:bg-cyan-500/30 transition-colors flex items-center gap-1"
-                title="Point to C:\Users\Lenovo\Desktop\AshuAItosh-source"
-              >
-                <span>🚀</span>
-                <span>AshuAITosh</span>
+                <span>Select Folder</span>
               </button>
               <button
                 onClick={handleRefreshFiles}

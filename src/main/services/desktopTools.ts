@@ -18,29 +18,7 @@ export class DesktopToolsRegistry {
   }
 
   private initDefaultWorkspace(): void {
-    // Check known AshuAITosh location first
-    const ashuAitoshPaths = [
-      'C:\\Users\\Lenovo\\Desktop\\AshuAItosh-source',
-      'C:\\Users\\Lenovo\\Desktop\\AshuAITosh-source',
-      'D:\\Tiyan'
-    ]
-
-    for (const p of ashuAitoshPaths) {
-      if (existsSync(p)) {
-        try {
-          if (statSync(p).isDirectory()) {
-            this.targetDirectory = p
-            break
-          }
-        } catch {
-          // continue
-        }
-      }
-    }
-
-    if (!this.targetDirectory) {
-      this.targetDirectory = process.cwd()
-    }
+    this.targetDirectory = process.cwd()
   }
 
   // ── Workspace Directory Management ──────────────────────────────────────────
