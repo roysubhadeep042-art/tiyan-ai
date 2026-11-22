@@ -158,18 +158,29 @@ ipcMain.handle(
             memories.map((m) => `- [${m.category}] ${m.key}: ${m.value}`).join('\n')
           : ''
 
-      const workspacePath = desktopTools.getTargetDirectory()
       const lastUserMsg = [...messages].reverse().find((m) => m.role === 'user')?.content || ''
-      const isWorkspaceRelevant = desktopTools.isWorkspaceRelevantPrompt(lastUserMsg)
+      const isSystemFile = desktopTools.isSystemFilePrompt(lastUserMsg)
+      const isWebSearch = desktopTools.isWebSearchPrompt(lastUserMsg)
+      const isWorkspace = desktopTools.isWorkspacePrompt(lastUserMsg)
 
-      let workspaceContext = ''
-      if (workspacePath && isWorkspaceRelevant) {
-        workspaceContext = `\n\nActive Project Workspace: ${workspacePath}\nYou have access to workspace inspection and code tools. If modifying files or running commands, describe what you will do so the user can review and approve.`
+      let fileContext = ''
+      if (isSystemFile) {
+        fileContext = `\n\nUser Files Access: The user is asking about files or user folders (Downloads, Desktop, Documents, C:, D:). Call 'search_system_files(query, folder)' and 'read_system_file(filePath)' directly. Do NOT call 'list_files' (which only lists the local project directory).`
+      } else if (isWorkspace) {
+        const workspacePath = desktopTools.getTargetDirectory()
+        if (workspacePath) {
+          fileContext = `\n\nActive Project Workspace: ${workspacePath}\nYou have access to workspace inspection and code tools ('list_files', 'read_file'). If modifying files or running commands, describe what you will do so the user can review and approve.`
+        }
+      }
+
+      let webContext = ''
+      if (isWebSearch) {
+        webContext = `\n\nLive Web Search: The user is asking for live or real-time information, current news, sports/cricket scores, or weather. Call the 'web_search(query)' tool with clear search terms.`
       }
 
       const enhancedMessages = messages.map((m) => {
         if (m.role === 'system') {
-          return { ...m, content: m.content + memoryContext + workspaceContext }
+          return { ...m, content: m.content + memoryContext + fileContext + webContext }
         }
         return m
       })
@@ -177,7 +188,7 @@ ipcMain.handle(
       if (!enhancedMessages.some((m) => m.role === 'system')) {
         enhancedMessages.unshift({
           role: 'system',
-          content: `You are TIYAN, a fast, intelligent Windows 11 Jarvis-style desktop assistant. You assist with general desktop tasks, queries, voice commands, system automation, and coding in the workspace when requested.${memoryContext}${workspaceContext}`
+          content: `You are TIYAN, a fast, intelligent Windows 11 Jarvis-style desktop assistant. You assist with general desktop tasks, queries, voice commands, system automation, live web search, user files across Downloads, Desktop, Documents, C:, and D: drives, and coding in the workspace when requested.${memoryContext}${fileContext}${webContext}`
         })
       }
 
@@ -303,4 +314,13 @@ ipcMain.handle('tools:read-clipboard', () => {
 ipcMain.handle('tools:write-clipboard', (_, text: string) => {
   desktopTools.writeClipboard(text)
   return { success: true }
+})
+
+// ─── IPC Handlers: System File Access (Downloads, Desktop, Documents, Drives) ──
+ipcMain.handle('system:search-files', async (_, query: string, folder?: string) => {
+  return await desktopTools.searchSystemFiles(query, folder)
+})
+
+ipcMain.handle('system:read-file', async (_, filePath: string) => {
+  return await desktopTools.readSystemFile(filePath)
 })

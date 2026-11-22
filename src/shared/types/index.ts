@@ -87,6 +87,20 @@ export interface TiyanAPI {
     launchApp: (appNameOrPath: string) => Promise<{ success: boolean; error?: string }>
     readClipboard: () => Promise<string>
     writeClipboard: (text: string) => Promise<{ success: boolean }>
+    searchSystemFiles: (query: string, folder?: string) => Promise<{
+      success: boolean
+      folder: string
+      files: Array<{ name: string; fullPath: string; size: number; isDirectory: boolean; extension: string; modifiedTime: string }>
+      error?: string
+    }>
+    readSystemFile: (filePath: string) => Promise<{
+      success: boolean
+      filePath: string
+      content?: string
+      size?: number
+      type?: string
+      error?: string
+    }>
   }
 }
 

@@ -109,7 +109,11 @@ const tiyanAPI: TiyanAPI = {
       ipcRenderer.invoke('tools:launch-app', appNameOrPath),
     readClipboard: (): Promise<string> => ipcRenderer.invoke('tools:read-clipboard'),
     writeClipboard: (text: string): Promise<{ success: boolean }> =>
-      ipcRenderer.invoke('tools:write-clipboard', text)
+      ipcRenderer.invoke('tools:write-clipboard', text),
+    searchSystemFiles: (query: string, folder?: string) =>
+      ipcRenderer.invoke('system:search-files', query, folder),
+    readSystemFile: (filePath: string) =>
+      ipcRenderer.invoke('system:read-file', filePath)
   }
 }
 

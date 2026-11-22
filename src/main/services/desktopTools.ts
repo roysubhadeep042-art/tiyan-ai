@@ -60,50 +60,403 @@ export class DesktopToolsRegistry {
   }
 
   /**
-   * Check if a user's prompt explicitly asks about files, folders, code, or the workspace.
-   * Returns false for general greetings, general queries, or desktop actions so list_files is never run unprompted.
+   * Check if a prompt explicitly refers to user files/folders like Downloads, Desktop, Documents, C:\, D:\, or files
    */
-  public isWorkspaceRelevantPrompt(prompt: string): boolean {
+  public isSystemFilePrompt(prompt: string): boolean {
     if (!prompt || typeof prompt !== 'string') return false
     const lower = prompt.toLowerCase().trim()
     if (!lower) return false
 
-    // Explicit file / folder / code / workspace keywords
-    const directKeywords = [
+    const folderKeywords = [
+      'download',
+      'downloads',
+      'desktop',
+      'document',
+      'documents',
+      'c drive',
+      'd drive',
+      'c:\\',
+      'd:\\',
+      'c:/',
+      'd:/',
+      'user folder',
+      'user directory',
+      'csv',
+      'excel',
+      'xlsx',
+      'pdf',
+      'search file',
+      'find file',
+      'search files',
+      'find files',
+      'locate file',
+      'my files',
+      'my file'
+    ]
+
+    const fileExtensionPattern = /\b[\w-]+\.(csv|xlsx|json|txt|md|pdf|docx?|tsv|log)\b/i
+    const hasFolderKw = folderKeywords.some((kw) => lower.includes(kw))
+    return hasFolderKw || fileExtensionPattern.test(lower)
+  }
+
+  /**
+   * Check if a prompt asks for live web search, current news, sports/cricket scores, weather, etc.
+   */
+  public isWebSearchPrompt(prompt: string): boolean {
+    if (!prompt || typeof prompt !== 'string') return false
+    const lower = prompt.toLowerCase().trim()
+    if (!lower) return false
+
+    const searchKeywords = [
+      'cricket',
+      'score',
+      'scores',
+      'match',
+      'ipl',
+      'wpl',
+      'live',
+      'news',
+      'weather',
+      'search web',
+      'web search',
+      'search the web',
+      'google',
+      'stock price',
+      'who won',
+      'latest news',
+      'today news',
+      'current event',
+      'real-time',
+      'realtime'
+    ]
+
+    return searchKeywords.some((kw) => {
+      const re = new RegExp(`\\b${kw}\\b`, 'i')
+      return re.test(lower)
+    })
+  }
+
+  /**
+   * Check if a prompt explicitly asks for workspace project code inspection
+   */
+  public isWorkspacePrompt(prompt: string): boolean {
+    if (!prompt || typeof prompt !== 'string') return false
+    const lower = prompt.toLowerCase().trim()
+    if (!lower) return false
+
+    // If it's specifically about downloads/desktop/documents or web search, that's not workspace project
+    if (this.isSystemFilePrompt(prompt) && !lower.includes('workspace') && !lower.includes('project')) {
+      return false
+    }
+
+    const workspaceKeywords = [
       'workspace',
       'list_files',
       'read_file',
-      'listfiles',
-      'readfile',
-      'folder',
-      'folders',
-      'directory',
-      'directories',
-      'file',
-      'files',
-      'code',
       'codebase',
-      'coding',
-      'source code',
-      'repository',
-      'repo',
       'project files',
       'project structure',
       'file tree',
       'directory tree',
+      'repo',
+      'repository',
+      'git status',
+      'git log',
+      'npm run',
       'package.json',
       'tsconfig'
     ]
 
-    // File extensions (e.g. .ts, .tsx, .js, .jsx, .json, .html, .css, .md, .py, .env)
-    const fileExtensionPattern = /\b\w+\.(tsx?|jsx?|json|html?|css|md|py|env|toml|yml|yaml)\b/i
-
-    const hasKeyword = directKeywords.some((kw) => {
+    return workspaceKeywords.some((kw) => {
       const re = new RegExp(`\\b${kw}\\b`, 'i')
       return re.test(lower)
     })
+  }
 
-    return hasKeyword || fileExtensionPattern.test(lower)
+  /**
+   * Check if a user's prompt explicitly asks about files, folders, code, or workspace.
+   * Returns false for general greetings, general queries, or desktop actions so tools are never run unprompted.
+   */
+  public isWorkspaceRelevantPrompt(prompt: string): boolean {
+    return this.isWorkspacePrompt(prompt) || this.isSystemFilePrompt(prompt) || this.isWebSearchPrompt(prompt)
+  }
+
+  // ── Resolve System Folders (Downloads, Desktop, Documents, C:\, D:\) ─────────
+  public resolveSystemFolder(folder?: string): string {
+    const home = os.homedir()
+    if (!folder) return join(home, 'Downloads')
+    const fLower = folder.toLowerCase().trim()
+    if (fLower === 'downloads' || fLower === 'download') {
+      return join(home, 'Downloads')
+    }
+    if (fLower === 'desktop') {
+      return join(home, 'Desktop')
+    }
+    if (fLower === 'documents' || fLower === 'document' || fLower === 'docs') {
+      return join(home, 'Documents')
+    }
+    if (fLower === 'workspace') {
+      return this.targetDirectory
+    }
+    if (/^[a-zA-Z]:[/\\]/.test(folder)) {
+      return resolve(folder)
+    }
+    const fromHome = join(home, folder)
+    if (existsSync(fromHome)) return fromHome
+    return resolve(this.targetDirectory, folder)
+  }
+
+  // ── Search System Files Across Folders (Downloads, Desktop, Documents, C:\, D:\) ─
+  public async searchSystemFiles(
+    query: string,
+    folder?: 'downloads' | 'desktop' | 'documents' | string
+  ): Promise<{
+    success: boolean
+    folder: string
+    files: Array<{ name: string; fullPath: string; size: number; isDirectory: boolean; extension: string; modifiedTime: string }>
+    error?: string
+  }> {
+    try {
+      const targetFolder = this.resolveSystemFolder(folder)
+      if (!existsSync(targetFolder)) {
+        return {
+          success: false,
+          folder: targetFolder,
+          files: [],
+          error: `Target folder does not exist: ${targetFolder}`
+        }
+      }
+
+      const q = (query || '').toLowerCase().trim()
+      const matches: Array<{ name: string; fullPath: string; size: number; isDirectory: boolean; extension: string; modifiedTime: string }> = []
+      const ignored = new Set(['node_modules', '.git', 'appdata', 'windows', '$recycle.bin', 'system volume information'])
+
+      const scan = (current: string, depth = 0): void => {
+        if (depth > 4 || matches.length >= 60) return
+        let entries: any[] = []
+        try {
+          entries = readdirSync(current, { withFileTypes: true })
+        } catch {
+          return // skip unreadable
+        }
+
+        for (const entry of entries) {
+          if (matches.length >= 60) break
+          const nameLower = entry.name.toLowerCase()
+          if (ignored.has(nameLower)) continue
+          if (entry.name.startsWith('.') && entry.name !== '.env') continue
+
+          const fullPath = join(current, entry.name)
+          let isDir = false
+          let size = 0
+          let mtime = ''
+          try {
+            const st = statSync(fullPath)
+            isDir = st.isDirectory()
+            size = isDir ? 0 : st.size
+            mtime = st.mtime.toISOString()
+          } catch {
+            continue
+          }
+
+          const ext = entry.name.includes('.') ? entry.name.slice(entry.name.lastIndexOf('.')).toLowerCase() : ''
+          const isCommonDoc = ['.csv', '.xlsx', '.json', '.txt', '.md', '.pdf', '.docx', '.doc', '.tsv'].includes(ext)
+          const nameMatches = !q || q === '*' || q === 'all' || nameLower.includes(q) || ext.includes(q)
+
+          if (!isDir && (nameMatches || (q && isCommonDoc && nameLower.includes(q)))) {
+            matches.push({
+              name: entry.name,
+              fullPath,
+              size,
+              isDirectory: false,
+              extension: ext,
+              modifiedTime: mtime
+            })
+          } else if (isDir && nameMatches && q && q !== '*' && q !== 'all') {
+            matches.push({
+              name: entry.name,
+              fullPath,
+              size: 0,
+              isDirectory: true,
+              extension: '',
+              modifiedTime: mtime
+            })
+          }
+
+          if (isDir && depth < 3) {
+            scan(fullPath, depth + 1)
+          }
+        }
+      }
+
+      scan(targetFolder, 0)
+      return {
+        success: true,
+        folder: targetFolder,
+        files: matches
+      }
+    } catch (err: any) {
+      return {
+        success: false,
+        folder: folder || '',
+        files: [],
+        error: err.message || String(err)
+      }
+    }
+  }
+
+  // ── Read System File (Downloads, Desktop, Documents, Workspace, Drives) ──────
+  public async readSystemFile(filePath: string): Promise<{
+    success: boolean
+    filePath: string
+    content?: string
+    size?: number
+    type?: string
+    error?: string
+  }> {
+    try {
+      if (!filePath || !filePath.trim()) {
+        return { success: false, filePath: '', error: 'File path cannot be empty' }
+      }
+
+      const cleanPath = filePath.trim().replace(/^["']|["']$/g, '')
+      let resolved = resolve(cleanPath)
+
+      // If relative, search Downloads, Desktop, Documents, or Workspace
+      if (!existsSync(resolved)) {
+        const home = os.homedir()
+        const candidates = [
+          join(home, 'Downloads', cleanPath),
+          join(home, 'Desktop', cleanPath),
+          join(home, 'Documents', cleanPath),
+          resolve(this.targetDirectory, cleanPath)
+        ]
+        const found = candidates.find((p) => existsSync(p))
+        if (found) {
+          resolved = found
+        }
+      }
+
+      if (!existsSync(resolved)) {
+        return { success: false, filePath: cleanPath, error: `File not found: ${cleanPath}` }
+      }
+
+      // Security check: Block Windows system directories and sensitive credentials
+      const normalized = resolved.toLowerCase().replace(/\\/g, '/')
+      const isSystemBlocked =
+        normalized.includes('/windows/') ||
+        normalized.startsWith('c:/windows') ||
+        normalized.includes('/program files/') ||
+        normalized.includes('/program files (x86)/') ||
+        normalized.endsWith('/.env') ||
+        normalized.endsWith('/.env.local') ||
+        normalized.includes('/id_rsa') ||
+        normalized.includes('/.ssh/')
+
+      if (isSystemBlocked) {
+        return {
+          success: false,
+          filePath: resolved,
+          error: `Security Restriction: Access to system directory or sensitive credentials file is blocked (${resolved})`
+        }
+      }
+
+      const st = statSync(resolved)
+      if (st.isDirectory()) {
+        return {
+          success: false,
+          filePath: resolved,
+          error: `Path is a directory, not a file: ${resolved}. Use search_system_files to inspect directory contents.`
+        }
+      }
+
+      const ext = resolved.includes('.') ? resolved.slice(resolved.lastIndexOf('.')).toLowerCase() : ''
+
+      if (st.size > 10 * 1024 * 1024) {
+        return {
+          success: false,
+          filePath: resolved,
+          size: st.size,
+          error: `File is too large (${Math.round(st.size / (1024 * 1024))} MB) to display directly.`
+        }
+      }
+
+      if (ext === '.pdf') {
+        return {
+          success: true,
+          filePath: resolved,
+          size: st.size,
+          type: 'pdf',
+          content: `[PDF Document: ${resolved} (${Math.round(st.size / 1024)} KB). Binary PDF document located on disk.]`
+        }
+      }
+
+      if (ext === '.xlsx') {
+        return {
+          success: true,
+          filePath: resolved,
+          size: st.size,
+          type: 'xlsx',
+          content: `[Excel Spreadsheet: ${resolved} (${Math.round(st.size / 1024)} KB). Binary Excel spreadsheet located on disk.]`
+        }
+      }
+
+      const raw = readFileSync(resolved, 'utf-8')
+
+      if (ext === '.csv' || ext === '.tsv') {
+        const lines = raw.split(/\r?\n/).filter((l) => l.trim().length > 0)
+        const totalRows = lines.length
+        const previewRows = lines.slice(0, 100).join('\n')
+        const content =
+          totalRows > 100
+            ? `${previewRows}\n\n... [Truncated: showing first 100 of ${totalRows} rows]`
+            : previewRows
+        return {
+          success: true,
+          filePath: resolved,
+          size: st.size,
+          type: 'csv',
+          content
+        }
+      }
+
+      if (ext === '.json') {
+        let content = raw
+        try {
+          const parsed = JSON.parse(raw)
+          content = JSON.stringify(parsed, null, 2)
+        } catch {
+          // keep raw
+        }
+        if (content.length > 5000) {
+          content = content.slice(0, 5000) + `\n\n... [Truncated: showing first 5000 of ${content.length} characters]`
+        }
+        return {
+          success: true,
+          filePath: resolved,
+          size: st.size,
+          type: 'json',
+          content
+        }
+      }
+
+      const content =
+        raw.length > 5000 ? raw.slice(0, 5000) + `\n\n... [Truncated: showing first 5000 of ${raw.length} characters]` : raw
+
+      return {
+        success: true,
+        filePath: resolved,
+        size: st.size,
+        type: ext.replace('.', '') || 'text',
+        content
+      }
+    } catch (err: any) {
+      return {
+        success: false,
+        filePath,
+        error: err.message || String(err)
+      }
+    }
   }
 
   // ── List Files (ignoring node_modules, .git, etc.) ────────────────────────────

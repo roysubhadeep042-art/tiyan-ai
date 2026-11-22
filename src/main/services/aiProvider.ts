@@ -281,42 +281,113 @@ export class AIProviderManager {
       headers['Authorization'] = `Bearer ${apiKey}`
     }
 
-    // Check if the user's prompt explicitly asks about files, folders, code, or the workspace
+    // Check if the user's prompt explicitly asks about system files, web search, or the workspace
     const lastUserMsg = [...messages].reverse().find((m) => m.role === 'user')?.content || ''
-    const isWorkspaceRelevant = desktopTools.isWorkspaceRelevantPrompt(lastUserMsg)
+    const isSystemFile = desktopTools.isSystemFilePrompt(lastUserMsg)
+    const isWebSearch = desktopTools.isWebSearchPrompt(lastUserMsg)
+    const isWorkspace = desktopTools.isWorkspacePrompt(lastUserMsg)
+    const hasAnyToolNeed = isSystemFile || isWebSearch || isWorkspace
 
-    // Only provide workspace tools definitions if the user explicitly asked about files/folders/code/workspace
-    const tools = isWorkspaceRelevant
-      ? [
-          {
-            type: 'function',
-            function: {
-              name: 'list_files',
-              description: 'List project files in the active workspace project folder',
-              parameters: {
-                type: 'object',
-                properties: {
-                  subDir: { type: 'string', description: 'Optional subdirectory to inspect' }
-                }
-              }
-            }
-          },
-          {
-            type: 'function',
-            function: {
-              name: 'read_file',
-              description: 'Read the contents of a specific file in the active workspace project',
-              parameters: {
-                type: 'object',
-                properties: {
-                  relativePath: { type: 'string', description: 'Relative path of the file to read, e.g. App.tsx' }
+    const tools: any[] = []
+
+    if (isSystemFile) {
+      tools.push(
+        {
+          type: 'function',
+          function: {
+            name: 'search_system_files',
+            description:
+              'Search for user files across Downloads, Desktop, Documents, or explicit paths on C:\\ or D:\\ drives. Supports matching .csv, .xlsx, .json, .txt, .md, .pdf files.',
+            parameters: {
+              type: 'object',
+              properties: {
+                query: {
+                  type: 'string',
+                  description: "Filename, keyword, or extension to search for (e.g. 'sales', 'report.csv', 'notes')"
                 },
-                required: ['relativePath']
+                folder: {
+                  type: 'string',
+                  description:
+                    "Target folder name ('downloads', 'desktop', 'documents') or explicit drive path like 'D:\\' or 'C:\\MyFolder'"
+                }
+              },
+              required: ['query']
+            }
+          }
+        },
+        {
+          type: 'function',
+          function: {
+            name: 'read_system_file',
+            description:
+              'Safely read and extract text, CSV rows, JSON data, or document info from user files in Downloads, Desktop, Documents, or explicit drive paths. Blocks Windows system directories and credentials.',
+            parameters: {
+              type: 'object',
+              properties: {
+                filePath: {
+                  type: 'string',
+                  description: "Full path or relative filename to read (e.g. 'C:\\Users\\User\\Downloads\\data.csv' or 'notes.txt')"
+                }
+              },
+              required: ['filePath']
+            }
+          }
+        }
+      )
+    }
+
+    if (isWebSearch) {
+      tools.push({
+        type: 'function',
+        function: {
+          name: 'web_search',
+          description:
+            'Search the live web using OmniRoute for current events, latest news, real-time sports/cricket scores, live weather, or up-to-date facts.',
+          parameters: {
+            type: 'object',
+            properties: {
+              query: {
+                type: 'string',
+                description: "Search query keywords, e.g. 'latest cricket match score', 'current world news'"
+              }
+            },
+            required: ['query']
+          }
+        }
+      })
+    }
+
+    if (isWorkspace) {
+      tools.push(
+        {
+          type: 'function',
+          function: {
+            name: 'list_files',
+            description: 'List project files in the active workspace project folder',
+            parameters: {
+              type: 'object',
+              properties: {
+                subDir: { type: 'string', description: 'Optional subdirectory to inspect' }
               }
             }
           }
-        ]
-      : undefined
+        },
+        {
+          type: 'function',
+          function: {
+            name: 'read_file',
+            description: 'Read the contents of a specific file in the active workspace project',
+            parameters: {
+              type: 'object',
+              properties: {
+                relativePath: { type: 'string', description: 'Relative path of the file to read, e.g. App.tsx' }
+              },
+              required: ['relativePath']
+            }
+          }
+        }
+      )
+    }
 
     const payload: Record<string, any> = {
       model: model || 'tiyan-fast',
@@ -327,7 +398,7 @@ export class AIProviderManager {
       stream: true
     }
 
-    if (tools && tools.length > 0) {
+    if (tools.length > 0) {
       payload.tools = tools
     }
 
@@ -556,9 +627,97 @@ export class AIProviderManager {
         if (!tc || !tc.name) continue
         const toolName = tc.name.toLowerCase()
 
-        if (toolName.includes('list_files') || toolName.includes('listfiles')) {
+        if (toolName.includes('search_system_files') || toolName.includes('searchsystemfiles')) {
+          let argsObj: any = {}
+          try {
+            argsObj = JSON.parse(tc.args)
+          } catch {
+            argsObj = { query: tc.args }
+          }
+          const query = argsObj.query || ''
+          const folder = argsObj.folder || 'downloads'
+          onChunk(`\n\n🔍 *Searching system files for:* \`${query}\` in \`${folder}\`...\n`)
+          const res = await desktopTools.searchSystemFiles(query, folder)
+          let out = `\n📁 **System File Search Results** (\`${res.folder}\`):\n\n`
+          if (res.success && res.files && res.files.length > 0) {
+            for (const f of res.files.slice(0, 30)) {
+              const sizeStr = f.isDirectory ? '[Folder]' : `${Math.round(f.size / 1024)} KB`
+              out += `- ${f.isDirectory ? '📁' : '📄'} **\`${f.name}\`** (\`${sizeStr}\`)\n  Path: \`${f.fullPath}\`\n`
+            }
+            if (res.files.length > 30) {
+              out += `\n_... and ${res.files.length - 30} more matching files._\n`
+            }
+          } else {
+            out += `No matching files found in \`${res.folder}\` for query "${query}". ${res.error ? `(${res.error})` : ''}\n`
+          }
+          totalTextAccumulated += out
+          onChunk(out)
+        } else if (toolName.includes('read_system_file') || toolName.includes('readsystemfile')) {
+          let argsObj: any = {}
+          try {
+            argsObj = JSON.parse(tc.args)
+          } catch {
+            argsObj = { filePath: tc.args }
+          }
+          const filePath = argsObj.filePath || argsObj.path || ''
+          onChunk(`\n\n📄 *Reading system file:* \`${filePath}\`...\n`)
+          const res = await desktopTools.readSystemFile(filePath)
+          let out = `\n📄 **File Contents:** \`${res.filePath || filePath}\`\n\n`
+          if (res.success && typeof res.content === 'string') {
+            const lang = res.type === 'csv' ? 'csv' : res.type === 'json' ? 'json' : 'text'
+            out += `\`\`\`${lang}\n${res.content}\n\`\`\`\n`
+          } else {
+            out += `Could not read file: ${res.error || 'Unknown error'}\n`
+          }
+          totalTextAccumulated += out
+          onChunk(out)
+        } else if (toolName.includes('web_search') || toolName.includes('websearch')) {
+          let argsObj: any = {}
+          try {
+            argsObj = JSON.parse(tc.args)
+          } catch {
+            argsObj = { query: tc.args }
+          }
+          const searchQuery = argsObj.query || tc.args || ''
+          onChunk(`\n\n🌐 *Searching the web for:* \`${searchQuery}\`...\n`)
+          const apiKey = this.getApiKey()
+          let out = ''
+          try {
+            const sRes = await net.fetch(`${this.omniRouteBaseUrl}/v1/search`, {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {})
+              },
+              body: JSON.stringify({ query: searchQuery })
+            })
+            if (sRes.ok) {
+              const sJson = await sRes.json()
+              const results = Array.isArray(sJson.results) ? sJson.results : []
+              if (results.length > 0) {
+                out += `\n🌐 **Live Web Search Results** for \`${searchQuery}\`:\n\n`
+                for (const item of results.slice(0, 5)) {
+                  out += `### [${item.title || 'Untitled'}](${item.url})\n`
+                  if (item.snippet) {
+                    out += `> ${item.snippet.replace(/\n+/g, ' ')}\n\n`
+                  }
+                  out += `🔗 \`${item.url}\`\n\n`
+                }
+              } else {
+                out += `\n🌐 No search results returned for \`${searchQuery}\`.\n`
+              }
+            } else {
+              const errTxt = await sRes.text().catch(() => '')
+              out += `\n⚠️ Web search returned HTTP ${sRes.status}: ${errTxt.slice(0, 120)}\n`
+            }
+          } catch (sErr: any) {
+            out += `\n⚠️ Web search failed: ${sErr.message || String(sErr)}\n`
+          }
+          totalTextAccumulated += out
+          onChunk(out)
+        } else if (toolName.includes('list_files') || toolName.includes('listfiles')) {
           // Do not automatically run list_files or inject workspace files unless the user explicitly requested it
-          if (!isWorkspaceRelevant) {
+          if (!isWorkspace) {
             continue
           }
           onChunk('\n\n🛠️ *Invoking tool:* `list_files`...\n')
@@ -620,7 +779,7 @@ export class AIProviderManager {
 
     // ── Fallback Guarantee: Assistant Bubble Is NEVER Empty ──────────────────
     if (!totalTextAccumulated.trim()) {
-      if (!isWorkspaceRelevant) {
+      if (!hasAnyToolNeed) {
         const directReply = 'Hello! I am TIYAN AI, your Windows companion. How can I assist you today?'
         totalTextAccumulated = directReply
         onChunk(directReply)
