@@ -186,7 +186,7 @@ try {
       const formData = new FormData()
       const blob = new Blob([audioBuffer], { type: mimeType })
       formData.append('file', blob, 'audio.webm')
-      formData.append('model', 'whisper-1')
+      formData.append('model', 'whisper-large-v3-turbo')
 
       const headers: Record<string, string> = {}
       if (apiKey) {

@@ -24,20 +24,12 @@ export default function DashboardTab({
   const [speechStatus, setSpeechStatus] = useState<string | null>(null)
   const [isSpeaking, setIsSpeaking] = useState(false)
   const activeRecorderRef = useRef<VoiceRecorderController | null>(null)
-  const speechRecognitionRef = useRef<any>(null)
 
-  // Continuous MediaRecorder + OmniRoute STT + Parallel Browser SpeechRecognition Fallback
+  // Continuous MediaRecorder + OmniRoute STT with Web Audio API 1.4s Silence Detection (VAD)
   const handlePushToTalk = async (): Promise<void> => {
     // If already recording, stop manually
     if (voiceActive) {
       setSpeechStatus('⚡ Processing speech...')
-      if (speechRecognitionRef.current) {
-        try {
-          speechRecognitionRef.current.stop()
-        } catch {
-          // ignore
-        }
-      }
       if (activeRecorderRef.current) {
         await activeRecorderRef.current.stop()
       }
@@ -53,50 +45,14 @@ export default function DashboardTab({
     }
     setIsSpeaking(false)
 
-    // Start browser SpeechRecognition in parallel if available
-    let browserLiveTranscript = ''
-    const SpeechRecClass =
-      (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition
-
-    if (SpeechRecClass) {
-      try {
-        const recognition = new SpeechRecClass()
-        recognition.continuous = true
-        recognition.interimResults = true
-        recognition.lang = 'en-US'
-
-        recognition.onresult = (event: any) => {
-          let interim = ''
-          for (let i = 0; i < event.results.length; i++) {
-            interim += event.results[i][0].transcript + ' '
-          }
-          const cleaned = interim.trim()
-          if (cleaned) {
-            browserLiveTranscript = cleaned
-            setQuickInput(cleaned)
-            setSpeechStatus(`Live: "${cleaned}"`)
-          }
-        }
-
-        recognition.onerror = (errEvent: any) => {
-          console.warn('[Browser SpeechRecognition]:', errEvent?.error)
-        }
-
-        recognition.start()
-        speechRecognitionRef.current = recognition
-      } catch (recErr) {
-        console.warn('[Could not initialize SpeechRecognition]:', recErr)
-      }
-    }
-
     setVoiceActive(true)
-    setSpeechStatus('🎙️ Listening... Speak naturally (auto-stops on silence)')
+    setSpeechStatus('🎙️ Listening... Speak naturally (stops on 1.4s silence)')
 
     try {
       const recorder = await startVoiceRecording({
         silenceThreshold: 14,
         silenceTimeoutMs: 1400,
-        onSpeechDetected: () => setSpeechStatus('🎙️ Voice detected... listening'),
+        onSpeechDetected: () => setSpeechStatus('🎙️ Voice detected... listening (stops on silence)'),
         onVolumeChange: () => {}
       })
       activeRecorderRef.current = recorder
@@ -105,57 +61,36 @@ export default function DashboardTab({
       activeRecorderRef.current = null
       setVoiceActive(false)
 
-      if (speechRecognitionRef.current) {
-        try {
-          speechRecognitionRef.current.stop()
-        } catch {
-          // ignore
-        }
-        speechRecognitionRef.current = null
+      if (!recording?.blob || recording.blob.size < 100) {
+        setSpeechStatus('ℹ️ No audio captured. Try speaking closer to your mic.')
+        return
       }
 
-      let finalTranscript = browserLiveTranscript.trim()
+      setSpeechStatus('⚡ Transcribing audio via OmniRoute...')
+      let transcriptionSucceeded = false
 
-      // Attempt OmniRoute STT if audio data was captured
-      if (recording?.blob && recording.blob.size >= 100) {
-        setSpeechStatus('⚡ Transcribing speech...')
-        try {
-          const arrayBuffer = await recording.blob.arrayBuffer()
-          const res = await window.tiyan.voice.transcribe(arrayBuffer, recording.blob.type)
-          if (res && res.success && res.text) {
-            finalTranscript = res.text.trim()
-          }
-        } catch (sttErr) {
-          console.warn('[OmniRoute STT failed, using fallback]:', sttErr)
+      try {
+        const arrayBuffer = await recording.blob.arrayBuffer()
+        const res = await window.tiyan.voice.transcribe(arrayBuffer, recording.blob.type)
+        if (res && res.success && res.text) {
+          transcriptionSucceeded = true
+          setQuickInput(res.text)
+          setSpeechStatus(`Heard: "${res.text}"`)
+          onQuickChat(res.text, true)
         }
+      } catch (err) {
+        console.warn('[Transcription error]:', err)
       }
 
-      if (finalTranscript) {
-        setQuickInput(finalTranscript)
-        setSpeechStatus(`Heard: "${finalTranscript}"`)
-        // Immediately trigger execution with fromVoice = true
-        onQuickChat(finalTranscript, true)
-      } else {
-        setSpeechStatus('ℹ️ No speech recognized. Try speaking closer to your mic.')
+      if (!transcriptionSucceeded) {
+        setSpeechStatus(
+          'Voice audio captured! Connect Groq (free Whisper) or local Whisper in OmniRoute /v1/audio/transcriptions to enable speech-to-text.'
+        )
       }
     } catch (err: any) {
       activeRecorderRef.current = null
-      if (speechRecognitionRef.current) {
-        try {
-          speechRecognitionRef.current.stop()
-        } catch {
-          // ignore
-        }
-        speechRecognitionRef.current = null
-      }
       setVoiceActive(false)
-
-      if (browserLiveTranscript.trim()) {
-        const transcript = browserLiveTranscript.trim()
-        setQuickInput(transcript)
-        setSpeechStatus(`Heard: "${transcript}"`)
-        onQuickChat(transcript, true)
-      } else if (err?.message?.includes('cancelled')) {
+      if (err?.message?.includes('cancelled')) {
         setSpeechStatus(null)
       } else {
         setSpeechStatus(`Microphone notice: ${err?.message || err}`)
@@ -185,16 +120,16 @@ export default function DashboardTab({
       {/* Top Hero Section */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         {/* Central Orb & Voice Activation Card */}
-        <div className="lg:col-span-2 bg-navy-800/80 border border-navy-700 rounded-2xl p-6 flex flex-col items-center justify-between relative overflow-hidden backdrop-blur-md">
+        <div className="lg:col-span-2 bg-navy-800/80 border border-navy-700 rounded-2xl p-6 flex flex-col items-center justify-center min-h-[380px] gap-4 relative overflow-hidden backdrop-blur-md">
           <div className="absolute inset-0 pointer-events-none opacity-5 bg-[radial-gradient(#06b6d4_1px,transparent_1px)] [background-size:24px_24px]" />
 
-          <div className="flex items-center justify-between w-full z-10 mb-4">
+          <div className="flex items-center justify-between w-full z-10">
             <div>
               <span className="text-[10px] font-mono font-semibold tracking-widest uppercase text-cyan-400 bg-cyan-500/10 px-2.5 py-1 rounded-full border border-cyan-500/20">
                 ACTIVE PROVIDER: {(settings?.activeProvider || 'omniroute').toUpperCase()}
               </span>
-              <h2 className="text-xl font-bold text-slate-100 mt-2">TIYAN AI Companion</h2>
-              <p className="text-xs text-slate-400">Offline speech recognition, code workspace tools, and dual AI engines.</p>
+              <h2 className="text-xl font-bold text-slate-100 mt-1">TIYAN AI Companion</h2>
+              <p className="text-xs text-slate-400">Windows 11 desktop assistant, voice automation &amp; workspace code tools.</p>
             </div>
             <div className="flex items-center gap-2">
               <Waveform active={voiceActive || isSpeaking} />
@@ -210,23 +145,23 @@ export default function DashboardTab({
           </div>
 
           {/* Animated AI Orb */}
-          <div className="my-4 cursor-pointer" onClick={handlePushToTalk}>
+          <div className="my-1 cursor-pointer flex items-center justify-center" onClick={handlePushToTalk}>
             <OrbVisualizer status={voiceActive ? 'active' : 'idle'} />
           </div>
 
           {/* Speech status banner */}
           {speechStatus && (
-            <div className="text-xs font-mono text-cyan-300 bg-cyan-500/10 px-3 py-1.5 rounded-lg border border-cyan-500/30 max-w-md text-center">
+            <div className="text-xs font-mono text-cyan-300 bg-cyan-500/10 px-4 py-2 rounded-xl border border-cyan-500/30 max-w-lg text-center z-10 shadow-sm">
               {speechStatus}
             </div>
           )}
 
           {/* Voice Activation / Push to Talk Bar */}
-          <div className="w-full max-w-md z-10 flex flex-col gap-3 mt-2">
+          <div className="w-full max-w-md z-10 flex flex-col gap-3">
             <div className="flex items-center justify-center gap-3">
               <motion.button
                 onClick={handlePushToTalk}
-                className={`flex items-center gap-2 px-6 py-3 rounded-xl font-semibold text-sm transition-all shadow-lg ${
+                className={`flex items-center gap-2 px-6 py-2.5 rounded-xl font-semibold text-sm transition-all shadow-lg ${
                   voiceActive
                     ? 'bg-gradient-to-r from-red-500 to-pink-600 text-white shadow-red-500/30'
                     : 'bg-gradient-to-r from-cyan-500 to-blue-600 text-white shadow-cyan-500/30 hover:shadow-cyan-500/50'
@@ -234,7 +169,7 @@ export default function DashboardTab({
                 whileHover={{ scale: 1.02 }}
                 whileTap={{ scale: 0.98 }}
               >
-                <span>{voiceActive ? '🎙️ Listening (auto-stops on silence)...' : '🎙️ Continuous Voice (Speech Recognition)'}</span>
+                <span>{voiceActive ? '🎙️ Listening (auto-stops on silence)...' : '🎙️ Speak to Tiyan (Push-to-Talk)'}</span>
               </motion.button>
             </div>
 
@@ -367,4 +302,3 @@ export default function DashboardTab({
     </div>
   )
 }
-

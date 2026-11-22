@@ -9,7 +9,7 @@ export default function OrbVisualizer({ status = 'idle' }: OrbVisualizerProps): 
   const isActive = status === 'active' || status === 'thinking'
 
   return (
-    <div className="relative flex items-center justify-center w-48 h-48 select-none">
+    <div className="relative flex items-center justify-center w-40 h-40 select-none">
       {/* Outermost ambient glow ring */}
       <motion.div
         className="absolute inset-0 rounded-full"
