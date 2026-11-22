@@ -7,8 +7,8 @@ import { SystemTelemetry, AppSettings } from '@shared/types/dashboard'
 import { startVoiceRecording, VoiceRecorderController } from '../utils/audioRecorder'
 
 interface DashboardTabProps {
-  telemetry: SystemTelemetry
-  settings: AppSettings
+  telemetry?: SystemTelemetry
+  settings?: AppSettings
   onNavigateTab: (tab: string) => void
   onQuickChat: (prompt: string, fromVoice?: boolean) => void
 }
@@ -24,13 +24,23 @@ export default function DashboardTab({
   const [speechStatus, setSpeechStatus] = useState<string | null>(null)
   const [isSpeaking, setIsSpeaking] = useState(false)
   const activeRecorderRef = useRef<VoiceRecorderController | null>(null)
+  const speechRecognitionRef = useRef<any>(null)
 
-  // Continuous MediaRecorder + OmniRoute STT with 1.4s Silence Detection (VAD)
+  // Continuous MediaRecorder + OmniRoute STT + Parallel Browser SpeechRecognition Fallback
   const handlePushToTalk = async (): Promise<void> => {
     // If already recording, stop manually
-    if (voiceActive && activeRecorderRef.current) {
+    if (voiceActive) {
       setSpeechStatus('⚡ Processing speech...')
-      await activeRecorderRef.current.stop()
+      if (speechRecognitionRef.current) {
+        try {
+          speechRecognitionRef.current.stop()
+        } catch {
+          // ignore
+        }
+      }
+      if (activeRecorderRef.current) {
+        await activeRecorderRef.current.stop()
+      }
       return
     }
 
@@ -43,14 +53,50 @@ export default function DashboardTab({
     }
     setIsSpeaking(false)
 
+    // Start browser SpeechRecognition in parallel if available
+    let browserLiveTranscript = ''
+    const SpeechRecClass =
+      (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition
+
+    if (SpeechRecClass) {
+      try {
+        const recognition = new SpeechRecClass()
+        recognition.continuous = true
+        recognition.interimResults = true
+        recognition.lang = 'en-US'
+
+        recognition.onresult = (event: any) => {
+          let interim = ''
+          for (let i = 0; i < event.results.length; i++) {
+            interim += event.results[i][0].transcript + ' '
+          }
+          const cleaned = interim.trim()
+          if (cleaned) {
+            browserLiveTranscript = cleaned
+            setQuickInput(cleaned)
+            setSpeechStatus(`Live: "${cleaned}"`)
+          }
+        }
+
+        recognition.onerror = (errEvent: any) => {
+          console.warn('[Browser SpeechRecognition]:', errEvent?.error)
+        }
+
+        recognition.start()
+        speechRecognitionRef.current = recognition
+      } catch (recErr) {
+        console.warn('[Could not initialize SpeechRecognition]:', recErr)
+      }
+    }
+
     setVoiceActive(true)
-    setSpeechStatus('🎙️ Listening... Speak naturally (stops on 1.4s silence)')
+    setSpeechStatus('🎙️ Listening... Speak naturally (auto-stops on silence)')
 
     try {
       const recorder = await startVoiceRecording({
         silenceThreshold: 14,
         silenceTimeoutMs: 1400,
-        onSpeechDetected: () => setSpeechStatus('🎙️ Speech detected... listening'),
+        onSpeechDetected: () => setSpeechStatus('🎙️ Voice detected... listening'),
         onVolumeChange: () => {}
       })
       activeRecorderRef.current = recorder
@@ -59,33 +105,60 @@ export default function DashboardTab({
       activeRecorderRef.current = null
       setVoiceActive(false)
 
-      if (!recording.blob || recording.blob.size < 100) {
-        setSpeechStatus('ℹ️ No audio captured. Try speaking closer to your mic.')
-        return
+      if (speechRecognitionRef.current) {
+        try {
+          speechRecognitionRef.current.stop()
+        } catch {
+          // ignore
+        }
+        speechRecognitionRef.current = null
       }
 
-      setSpeechStatus('⚡ Transcribing audio via OmniRoute STT...')
-      const arrayBuffer = await recording.blob.arrayBuffer()
-      const res = await window.tiyan.voice.transcribe(arrayBuffer, recording.blob.type)
+      let finalTranscript = browserLiveTranscript.trim()
 
-      if (res.success && res.text) {
-        setQuickInput(res.text)
-        setSpeechStatus(`Heard: "${res.text}"`)
+      // Attempt OmniRoute STT if audio data was captured
+      if (recording?.blob && recording.blob.size >= 100) {
+        setSpeechStatus('⚡ Transcribing speech...')
+        try {
+          const arrayBuffer = await recording.blob.arrayBuffer()
+          const res = await window.tiyan.voice.transcribe(arrayBuffer, recording.blob.type)
+          if (res && res.success && res.text) {
+            finalTranscript = res.text.trim()
+          }
+        } catch (sttErr) {
+          console.warn('[OmniRoute STT failed, using fallback]:', sttErr)
+        }
+      }
+
+      if (finalTranscript) {
+        setQuickInput(finalTranscript)
+        setSpeechStatus(`Heard: "${finalTranscript}"`)
         // Immediately trigger execution with fromVoice = true
-        onQuickChat(res.text, true)
+        onQuickChat(finalTranscript, true)
       } else {
-        setSpeechStatus(
-          res.error ||
-            '⚠️ OmniRoute STT unreachable at localhost:20128. Ensure OmniRoute is running with Whisper or audio transcription enabled.'
-        )
+        setSpeechStatus('ℹ️ No speech recognized. Try speaking closer to your mic.')
       }
     } catch (err: any) {
       activeRecorderRef.current = null
+      if (speechRecognitionRef.current) {
+        try {
+          speechRecognitionRef.current.stop()
+        } catch {
+          // ignore
+        }
+        speechRecognitionRef.current = null
+      }
       setVoiceActive(false)
-      if (err.message?.includes('cancelled')) {
+
+      if (browserLiveTranscript.trim()) {
+        const transcript = browserLiveTranscript.trim()
+        setQuickInput(transcript)
+        setSpeechStatus(`Heard: "${transcript}"`)
+        onQuickChat(transcript, true)
+      } else if (err?.message?.includes('cancelled')) {
         setSpeechStatus(null)
       } else {
-        setSpeechStatus(`Microphone error: ${err.message || err}`)
+        setSpeechStatus(`Microphone notice: ${err?.message || err}`)
       }
     }
   }
@@ -118,7 +191,7 @@ export default function DashboardTab({
           <div className="flex items-center justify-between w-full z-10 mb-4">
             <div>
               <span className="text-[10px] font-mono font-semibold tracking-widest uppercase text-cyan-400 bg-cyan-500/10 px-2.5 py-1 rounded-full border border-cyan-500/20">
-                ACTIVE PROVIDER: {settings.activeProvider.toUpperCase()}
+                ACTIVE PROVIDER: {(settings?.activeProvider || 'omniroute').toUpperCase()}
               </span>
               <h2 className="text-xl font-bold text-slate-100 mt-2">TIYAN AI Companion</h2>
               <p className="text-xs text-slate-400">Offline speech recognition, code workspace tools, and dual AI engines.</p>
@@ -161,7 +234,7 @@ export default function DashboardTab({
                 whileHover={{ scale: 1.02 }}
                 whileTap={{ scale: 0.98 }}
               >
-                <span>{voiceActive ? '🎙️ Listening (auto-stops on silence)...' : '🎙️ Continuous Voice (OmniRoute STT)'}</span>
+                <span>{voiceActive ? '🎙️ Listening (auto-stops on silence)...' : '🎙️ Continuous Voice (Speech Recognition)'}</span>
               </motion.button>
             </div>
 
@@ -171,7 +244,7 @@ export default function DashboardTab({
                 type="text"
                 value={quickInput}
                 onChange={(e) => setQuickInput(e.target.value)}
-                placeholder="Ask Tiyan anything or speak via push-to-talk..."
+                placeholder="Ask Tiyan anything or speak via voice..."
                 className="flex-1 bg-navy-900 border border-navy-700 rounded-xl px-4 py-2.5 text-sm text-slate-200 placeholder-slate-500 focus:outline-none focus:border-cyan-500 transition-colors"
               />
               <button
@@ -196,22 +269,28 @@ export default function DashboardTab({
               <div className="bg-navy-900/80 border border-navy-700/60 p-3 rounded-xl flex flex-col gap-1">
                 <span className="text-[11px] text-slate-400">CPU Usage</span>
                 <div className="flex items-baseline justify-between">
-                  <span className="text-lg font-mono font-bold text-slate-100">{telemetry.cpuUsage}%</span>
+                  <span className="text-lg font-mono font-bold text-slate-100">{telemetry?.cpuUsage ?? 0}%</span>
                   <span className="text-[10px] text-emerald-400 font-mono">Live</span>
                 </div>
                 <div className="w-full bg-navy-800 h-1.5 rounded-full overflow-hidden mt-1">
-                  <div className="bg-cyan-400 h-full rounded-full" style={{ width: `${telemetry.cpuUsage}%` }} />
+                  <div
+                    className="bg-cyan-400 h-full rounded-full transition-all duration-300"
+                    style={{ width: `${Math.min(100, Math.max(0, telemetry?.cpuUsage ?? 0))}%` }}
+                  />
                 </div>
               </div>
 
               <div className="bg-navy-900/80 border border-navy-700/60 p-3 rounded-xl flex flex-col gap-1">
-                <span className="text-[11px] text-slate-400">RAM ({telemetry.ramTotal})</span>
+                <span className="text-[11px] text-slate-400">RAM ({telemetry?.ramTotal ?? '8 GB'})</span>
                 <div className="flex items-baseline justify-between">
-                  <span className="text-lg font-mono font-bold text-slate-100">{telemetry.ramUsage}%</span>
+                  <span className="text-lg font-mono font-bold text-slate-100">{telemetry?.ramUsage ?? 0}%</span>
                   <span className="text-[10px] text-cyan-400 font-mono">In Use</span>
                 </div>
                 <div className="w-full bg-navy-800 h-1.5 rounded-full overflow-hidden mt-1">
-                  <div className="bg-blue-500 h-full rounded-full" style={{ width: `${telemetry.ramUsage}%` }} />
+                  <div
+                    className="bg-blue-500 h-full rounded-full transition-all duration-300"
+                    style={{ width: `${Math.min(100, Math.max(0, telemetry?.ramUsage ?? 0))}%` }}
+                  />
                 </div>
               </div>
             </div>
@@ -219,11 +298,17 @@ export default function DashboardTab({
             <div className="flex flex-col gap-2 pt-2 border-t border-navy-700/60">
               <div className="flex items-center justify-between text-xs">
                 <span className="text-slate-400">Ollama (Local :11434)</span>
-                <StatusIndicator label={telemetry.ollamaStatus} status={telemetry.ollamaStatus === 'online' ? 'ok' : 'error'} />
+                <StatusIndicator
+                  label={telemetry?.ollamaStatus ?? 'offline'}
+                  status={(telemetry?.ollamaStatus ?? 'offline') === 'online' ? 'ok' : 'error'}
+                />
               </div>
               <div className="flex items-center justify-between text-xs">
                 <span className="text-slate-400">OmniRoute (Port :20128)</span>
-                <StatusIndicator label={telemetry.omniRouteStatus} status={telemetry.omniRouteStatus === 'online' ? 'ok' : 'error'} />
+                <StatusIndicator
+                  label={telemetry?.omniRouteStatus ?? 'offline'}
+                  status={(telemetry?.omniRouteStatus ?? 'offline') === 'online' ? 'ok' : 'error'}
+                />
               </div>
             </div>
           </div>
@@ -282,3 +367,4 @@ export default function DashboardTab({
     </div>
   )
 }
+

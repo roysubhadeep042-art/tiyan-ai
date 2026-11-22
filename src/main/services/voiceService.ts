@@ -175,10 +175,14 @@ try {
     audioBuffer: Buffer,
     mimeType: string = 'audio/webm'
   ): Promise<{ success: boolean; text?: string; error?: string }> {
-    const apiKey = aiProviderManager.getApiKey()
-    const url = 'http://localhost:20128/v1/audio/transcriptions'
-
     try {
+      if (!audioBuffer || audioBuffer.length === 0) {
+        return { success: false, error: 'Empty audio buffer' }
+      }
+
+      const apiKey = aiProviderManager.getApiKey()
+      const url = 'http://localhost:20128/v1/audio/transcriptions'
+
       const formData = new FormData()
       const blob = new Blob([audioBuffer], { type: mimeType })
       formData.append('file', blob, 'audio.webm')
@@ -189,21 +193,44 @@ try {
         headers['Authorization'] = `Bearer ${apiKey}`
       }
 
-      const res = await fetch(url, {
-        method: 'POST',
-        headers,
-        body: formData
-      })
+      const controller = new AbortController()
+      const timer = setTimeout(() => controller.abort(), 4000)
+
+      let res: Response
+      try {
+        res = await fetch(url, {
+          method: 'POST',
+          headers,
+          body: formData,
+          signal: controller.signal
+        })
+      } catch (fetchErr: any) {
+        clearTimeout(timer)
+        return {
+          success: false,
+          error: `OmniRoute STT unavailable: ${fetchErr?.message || 'Connection refused or timed out'}`
+        }
+      }
+      clearTimeout(timer)
 
       if (!res.ok) {
         const errText = await res.text().catch(() => '')
         return {
           success: false,
-          error: `OmniRoute STT error (HTTP ${res.status}): ${errText || res.statusText}`
+          error: `OmniRoute STT error (HTTP ${res.status}): ${errText.slice(0, 150) || res.statusText}`
         }
       }
 
-      const data = (await res.json()) as any
+      let data: any
+      try {
+        data = await res.json()
+      } catch {
+        return {
+          success: false,
+          error: 'OmniRoute STT returned invalid non-JSON response'
+        }
+      }
+
       const text = data?.text || data?.transcript || ''
       if (!text.trim()) {
         return {
@@ -219,7 +246,7 @@ try {
     } catch (err: any) {
       return {
         success: false,
-        error: `OmniRoute STT unreachable: ${err.message || 'Connection failed'}. Ensure OmniRoute is running on port 20128.`
+        error: `OmniRoute STT unavailable: ${err?.message || 'Internal transcription error'}`
       }
     }
   }

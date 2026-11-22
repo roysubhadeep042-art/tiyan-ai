@@ -240,65 +240,67 @@ export default function App(): React.JSX.Element {
   }
 
   return (
-    <div className="flex flex-col h-full bg-navy-900 overflow-hidden">
-      <Header
-        activeTab={activeTab}
-        setActiveTab={setActiveTab}
-        ollamaStatus={telemetry.ollamaStatus}
-        omniRouteStatus={telemetry.omniRouteStatus}
-      />
+    <ErrorBoundary fallbackTitle="TIYAN Application Error">
+      <div className="flex flex-col h-full bg-navy-900 overflow-hidden">
+        <Header
+          activeTab={activeTab}
+          setActiveTab={setActiveTab}
+          ollamaStatus={telemetry?.ollamaStatus ?? 'offline'}
+          omniRouteStatus={telemetry?.omniRouteStatus ?? 'offline'}
+        />
 
-      <div className="flex-1 flex overflow-hidden">
-        <ErrorBoundary fallbackTitle="View Encountered an Error">
-          {activeTab === 'dashboard' && (
-            <DashboardTab
-              telemetry={telemetry}
-              settings={settings}
-              onNavigateTab={setActiveTab}
-              onQuickChat={handleQuickChat}
-            />
-          )}
-          {activeTab === 'chat' && (
-            <ChatTab
-              currentConversation={currentConversation}
-              onUpdateConversation={handleUpdateConversation}
-              settings={settings}
-              onUpdateSettings={setSettings}
-              autoTrigger={pendingAutoTrigger}
-              onClearAutoTrigger={() => setPendingAutoTrigger(null)}
-            />
-          )}
-          {activeTab === 'history' && (
-            <HistoryTab
-              conversations={conversations}
-              currentConversationId={currentConversationId}
-              onSelectConversation={(id) => {
-                setCurrentConversationId(id)
-                setActiveTab('chat')
-              }}
-              onDeleteConversation={handleDeleteConversation}
-              onNewConversation={handleNewConversation}
-            />
-          )}
-          {activeTab === 'models' && (
-            <ModelsTab settings={settings} onUpdateSettings={setSettings} />
-          )}
-          {activeTab === 'status' && <StatusTab telemetry={telemetry} />}
-          {activeTab === 'memory' && (
-            <MemoryTab
-              memories={memories}
-              onAddMemory={handleAddMemory}
-              onDeleteMemory={handleDeleteMemory}
-            />
-          )}
-          {activeTab === 'voice' && (
-            <VoiceTab settings={settings} onUpdateSettings={setSettings} />
-          )}
-          {activeTab === 'settings' && (
-            <SettingsTab settings={settings} onUpdateSettings={setSettings} />
-          )}
-        </ErrorBoundary>
+        <div className="flex-1 flex overflow-hidden">
+          <ErrorBoundary fallbackTitle="View Encountered an Error">
+            {activeTab === 'dashboard' && (
+              <DashboardTab
+                telemetry={telemetry}
+                settings={settings}
+                onNavigateTab={setActiveTab}
+                onQuickChat={handleQuickChat}
+              />
+            )}
+            {activeTab === 'chat' && (
+              <ChatTab
+                currentConversation={currentConversation}
+                onUpdateConversation={handleUpdateConversation}
+                settings={settings}
+                onUpdateSettings={setSettings}
+                autoTrigger={pendingAutoTrigger}
+                onClearAutoTrigger={() => setPendingAutoTrigger(null)}
+              />
+            )}
+            {activeTab === 'history' && (
+              <HistoryTab
+                conversations={conversations}
+                currentConversationId={currentConversationId}
+                onSelectConversation={(id) => {
+                  setCurrentConversationId(id)
+                  setActiveTab('chat')
+                }}
+                onDeleteConversation={handleDeleteConversation}
+                onNewConversation={handleNewConversation}
+              />
+            )}
+            {activeTab === 'models' && (
+              <ModelsTab settings={settings} onUpdateSettings={setSettings} />
+            )}
+            {activeTab === 'status' && <StatusTab telemetry={telemetry} />}
+            {activeTab === 'memory' && (
+              <MemoryTab
+                memories={memories}
+                onAddMemory={handleAddMemory}
+                onDeleteMemory={handleDeleteMemory}
+              />
+            )}
+            {activeTab === 'voice' && (
+              <VoiceTab settings={settings} onUpdateSettings={setSettings} />
+            )}
+            {activeTab === 'settings' && (
+              <SettingsTab settings={settings} onUpdateSettings={setSettings} />
+            )}
+          </ErrorBoundary>
+        </div>
       </div>
-    </div>
+    </ErrorBoundary>
   )
 }

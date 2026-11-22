@@ -245,9 +245,27 @@ ipcMain.handle('tiyan:voice:stop', () => {
   return { success: true }
 })
 
-ipcMain.handle('tiyan:voice:transcribe', async (_, arrayBuffer: ArrayBuffer, mimeType?: string) => {
-  const buffer = Buffer.from(arrayBuffer)
-  return await voiceService.transcribeAudio(buffer, mimeType || 'audio/webm')
+ipcMain.handle('tiyan:voice:transcribe', async (_, arrayBuffer: any, mimeType?: string) => {
+  try {
+    if (!arrayBuffer) {
+      return { success: false, error: 'OmniRoute STT unavailable: empty audio data' }
+    }
+    const buffer = Buffer.isBuffer(arrayBuffer)
+      ? arrayBuffer
+      : arrayBuffer instanceof ArrayBuffer
+        ? Buffer.from(arrayBuffer)
+        : ArrayBuffer.isView(arrayBuffer)
+          ? Buffer.from(arrayBuffer.buffer, arrayBuffer.byteOffset, arrayBuffer.byteLength)
+          : Buffer.from(arrayBuffer)
+
+    return await voiceService.transcribeAudio(buffer, mimeType || 'audio/webm')
+  } catch (err: any) {
+    console.warn('[IPC tiyan:voice:transcribe error]:', err)
+    return {
+      success: false,
+      error: `OmniRoute STT unavailable: ${err?.message || 'Transcription failed'}`
+    }
+  }
 })
 
 // ─── IPC Handlers: Workspace Code Tools ───────────────────────────────────────────
