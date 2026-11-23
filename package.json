@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "description": "TIYAN AI – Your Personal AI Companion",
   "main": "out/main/index.js",
-  "author": "TIYAN AI",
+  "author": "Subhadeep Roy (শুভদীপ রায়) <roysubhadeep042-art>",
   "license": "MIT",
   "private": true,
   "scripts": {
@@ -70,7 +70,9 @@
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
-      "createStartMenuShortcut": true
+      "createStartMenuShortcut": true,
+      "installerHeaderIcon": "resources/icon.ico",
+      "guid": "ai.tiyan.desktop"
     },
     "files": [
       "out/**/*",

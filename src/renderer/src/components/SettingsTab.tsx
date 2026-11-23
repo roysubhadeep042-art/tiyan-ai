@@ -347,6 +347,16 @@ export default function SettingsTab({
           </div>
         </div>
       </div>
+
+      {/* About & Developer Attribution */}
+      <div className="bg-navy-800/60 border border-navy-700/60 rounded-2xl p-5 flex items-center justify-between text-xs text-slate-400">
+        <div>
+          <span className="font-semibold text-slate-300">TIYAN AI</span> v0.1.0 (Windows 11 Edition)
+        </div>
+        <div className="text-cyan-400 font-medium">
+          Developed by Subhadeep Roy (শুভদীপ রায়)
+        </div>
+      </div>
     </div>
   )
 }

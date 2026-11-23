@@ -69,6 +69,12 @@ npm run dist:win
 
 ---
 
+## 👨‍💻 Author & Attribution
+
+Developed by **Subhadeep Roy (শুভদীপ রায়)**.
+
+---
+
 ## 📄 License
 
 Copyright © TIYAN AI. All rights reserved. Distributed under the terms specified in your purchase agreement.
