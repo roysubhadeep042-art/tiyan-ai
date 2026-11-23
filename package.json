@@ -74,7 +74,13 @@
     },
     "files": [
       "out/**/*",
-      "resources/**/*"
+      "resources/**/*",
+      "!**/.env",
+      "!**/*.sqlite",
+      "!**/*.sqlite-wal",
+      "!**/*.sqlite-shm",
+      "!**/*.db",
+      "!logs/**/*"
     ]
   }
 }
