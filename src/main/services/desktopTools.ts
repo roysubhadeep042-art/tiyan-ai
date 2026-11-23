@@ -3,6 +3,9 @@ import { existsSync, statSync, readdirSync, readFileSync, writeFileSync, mkdirSy
 import { join, resolve, relative, dirname } from 'path'
 import { exec, spawn } from 'child_process'
 import os from 'os'
+// @ts-ignore
+import _pdfParse from 'pdf-parse/lib/pdf-parse.js'
+const pdfParse = typeof _pdfParse === 'function' ? _pdfParse : (_pdfParse as any)?.default || _pdfParse
 import {
   WorkspaceFile,
   CommandResult,
@@ -382,12 +385,44 @@ export class DesktopToolsRegistry {
       }
 
       if (ext === '.pdf') {
-        return {
-          success: true,
-          filePath: resolved,
-          size: st.size,
-          type: 'pdf',
-          content: `[PDF Document: ${resolved} (${Math.round(st.size / 1024)} KB). Binary PDF document located on disk.]`
+        try {
+          const dataBuffer = readFileSync(resolved)
+          const pdfData = await pdfParse(dataBuffer)
+          const rawText = (pdfData?.text || '').trim()
+          const numPages = pdfData?.numpages || 1
+
+          if (!rawText) {
+            return {
+              success: true,
+              filePath: resolved,
+              size: st.size,
+              type: 'pdf',
+              content: `[PDF Document: ${resolved} (${numPages} pages). The PDF contains no selectable text (likely scanned images or empty).]`
+            }
+          }
+
+          let content = rawText
+          if (content.length > 12000) {
+            content =
+              content.slice(0, 12000) +
+              `\n\n... [Truncated: showing first 12,000 of ${content.length} characters across ${numPages} pages]`
+          }
+
+          return {
+            success: true,
+            filePath: resolved,
+            size: st.size,
+            type: 'pdf',
+            content
+          }
+        } catch (pdfErr: any) {
+          return {
+            success: false,
+            filePath: resolved,
+            size: st.size,
+            type: 'pdf',
+            error: `Failed to parse PDF document: ${pdfErr?.message || String(pdfErr)}`
+          }
         }
       }
 

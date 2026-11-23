@@ -6,17 +6,26 @@ dist/
 out/
 release/
 build/
+*.exe
+*.blockmap
 
 # Environment files (never commit real credentials)
 .env
-.env.local
-.env.production
+.env.*
+!.env.example
 
 # Local databases
 *.sqlite
 *.sqlite-wal
 *.sqlite-shm
 *.db
+
+# Certificates and keys
+*.pfx
+*.p12
+*.pem
+*.key
+*.cer
 
 # Logs
 logs/
