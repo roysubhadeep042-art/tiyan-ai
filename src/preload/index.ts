@@ -48,7 +48,11 @@ const tiyanAPI: TiyanAPI = {
     },
     setOmniRouteKey: (key: string): Promise<{ success: boolean }> =>
       ipcRenderer.invoke('ai:set-omniroute-key', key),
-    getOmniRouteKey: (): Promise<string> => ipcRenderer.invoke('ai:get-omniroute-key')
+    getOmniRouteKey: (): Promise<string> => ipcRenderer.invoke('ai:get-omniroute-key'),
+    setApiKey: (provider: string, key: string): Promise<{ success: boolean }> =>
+      ipcRenderer.invoke('ai:set-api-key', provider, key),
+    getApiKey: (provider: string): Promise<string> =>
+      ipcRenderer.invoke('ai:get-api-key', provider)
   },
   license: {
     verify: (key: string, productId?: string) => ipcRenderer.invoke('license:verify', key, productId),

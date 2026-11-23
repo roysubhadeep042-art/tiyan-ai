@@ -141,6 +141,15 @@ ipcMain.handle('ai:get-omniroute-key', () => {
   return aiProviderManager.getApiKey()
 })
 
+ipcMain.handle('ai:set-api-key', (_, provider: string, key: string) => {
+  aiProviderManager.setCloudApiKey(provider, key)
+  return { success: true }
+})
+
+ipcMain.handle('ai:get-api-key', (_, provider: string) => {
+  return aiProviderManager.getCloudApiKey(provider)
+})
+
 ipcMain.handle('license:verify', async (_, key: string, productId?: string) => {
   return await licenseService.verifyAndActivate(key, productId)
 })

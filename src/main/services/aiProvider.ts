@@ -17,6 +17,7 @@ export class AIProviderManager {
   private ollamaBaseUrl = 'http://localhost:11434'
   private omniRouteBaseUrl = 'http://localhost:20128'
   private omniRouteApiKey: string = ''
+  private cloudApiKeys: Record<string, string> = {}
 
   constructor() {
     this.initApiKey()
@@ -69,10 +70,33 @@ export class AIProviderManager {
   }
 
   public getApiKey(): string {
-    if (!this.omniRouteApiKey && process.env.OMNIROUTE_API_KEY) {
-      this.omniRouteApiKey = process.env.OMNIROUTE_API_KEY.trim()
+    if (this.omniRouteApiKey) return this.omniRouteApiKey
+    if (process.env.OMNIROUTE_API_KEY) return process.env.OMNIROUTE_API_KEY.trim()
+    return ''
+  }
+
+  public setCloudApiKey(provider: string, key: string): void {
+    const trimmed = (key || '').trim()
+    this.cloudApiKeys[provider.toLowerCase()] = trimmed
+    if (provider.toLowerCase() === 'omniroute') {
+      this.setApiKey(trimmed)
+    } else if (provider.toLowerCase() === 'anthropic') {
+      process.env.ANTHROPIC_API_KEY = trimmed
+    } else if (provider.toLowerCase() === 'openai') {
+      process.env.OPENAI_API_KEY = trimmed
+    } else if (provider.toLowerCase() === 'gemini') {
+      process.env.GEMINI_API_KEY = trimmed
     }
-    return this.omniRouteApiKey
+  }
+
+  public getCloudApiKey(provider: string): string {
+    const prov = provider.toLowerCase()
+    if (this.cloudApiKeys[prov]) return this.cloudApiKeys[prov]
+    if (prov === 'omniroute') return this.getApiKey()
+    if (prov === 'anthropic' && process.env.ANTHROPIC_API_KEY) return process.env.ANTHROPIC_API_KEY
+    if (prov === 'openai' && process.env.OPENAI_API_KEY) return process.env.OPENAI_API_KEY
+    if (prov === 'gemini' && process.env.GEMINI_API_KEY) return process.env.GEMINI_API_KEY
+    return ''
   }
 
   // ── Health Check ────────────────────────────────────────────────────────────

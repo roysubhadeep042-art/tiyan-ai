@@ -33,10 +33,17 @@ export interface SystemTelemetry {
 
 export interface AppSettings {
   theme: 'dark' | 'navy' | 'midnight'
-  activeProvider: 'ollama' | 'omniroute'
+  activeProvider: 'ollama' | 'omniroute' | 'anthropic' | 'openai' | 'gemini'
   ollamaModel: string
   omniRouteModel: string
   omniRouteApiKey?: string
+  primaryProvider: 'ollama' | 'omniroute' | 'anthropic' | 'openai' | 'gemini'
+  primaryModel: string
+  fallbackProvider: 'ollama' | 'omniroute' | 'anthropic' | 'openai' | 'gemini'
+  fallbackModel: string
+  anthropicApiKey?: string
+  openaiApiKey?: string
+  geminiApiKey?: string
   targetProjectPath?: string
   voiceEngine: 'whisper' | 'system-speech' | 'browser' | 'omniroute-stt'
   ttsEngine: 'piper' | 'web-speech'
