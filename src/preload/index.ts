@@ -50,6 +50,10 @@ const tiyanAPI: TiyanAPI = {
       ipcRenderer.invoke('ai:set-omniroute-key', key),
     getOmniRouteKey: (): Promise<string> => ipcRenderer.invoke('ai:get-omniroute-key')
   },
+  license: {
+    verify: (key: string, productId?: string) => ipcRenderer.invoke('license:verify', key, productId),
+    getStatus: () => ipcRenderer.invoke('license:status')
+  },
   memory: {
     getConversations: (): Promise<any[]> => ipcRenderer.invoke('memory:get-conversations'),
     saveConversation: (conv: any): Promise<void> =>

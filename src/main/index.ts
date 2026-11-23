@@ -5,6 +5,7 @@ import { aiProviderManager } from './services/aiProvider'
 import { memoryService } from './services/memoryService'
 import { voiceService } from './services/voiceService'
 import { desktopTools } from './services/desktopTools'
+import { licenseService } from './services/licenseService'
 
 // ─── Environment Loader ───────────────────────────────────────────────────────
 function loadEnv(): void {
@@ -138,6 +139,16 @@ ipcMain.handle('ai:set-omniroute-key', (_, key: string) => {
 
 ipcMain.handle('ai:get-omniroute-key', () => {
   return aiProviderManager.getApiKey()
+})
+
+ipcMain.handle('license:verify', async (_, key: string, productId?: string) => {
+  return await licenseService.verifyAndActivate(key, productId)
+})
+
+ipcMain.handle('license:status', () => {
+  const cached = licenseService.getCachedLicense()
+  if (!cached) return { active: false }
+  return { active: true, email: cached.email, verifiedAt: cached.verifiedAt }
 })
 
 ipcMain.handle(

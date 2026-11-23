@@ -18,6 +18,10 @@ export default function SettingsTab({
   const [keySaved, setKeySaved] = useState(false)
   const [workspacePath, setWorkspacePath] = useState('')
   const [workspaceStatus, setWorkspaceStatus] = useState<string | null>(null)
+  const [licenseKeyInput, setLicenseKeyInput] = useState('')
+  const [licenseStatus, setLicenseStatus] = useState<{ active: boolean; email?: string; verifiedAt?: string } | null>(null)
+  const [licenseLoading, setLicenseLoading] = useState(false)
+  const [licenseMsg, setLicenseMsg] = useState<{ success: boolean; text: string } | null>(null)
 
   useEffect(() => {
     // Load current OmniRoute API key
@@ -43,9 +47,42 @@ export default function SettingsTab({
       }
     }
 
+    const loadLicense = async (): Promise<void> => {
+      try {
+        const status = await window.tiyan.license.getStatus()
+        setLicenseStatus(status)
+      } catch (err) {
+        console.error('Failed to load license status:', err)
+      }
+    }
+
     loadKey()
     loadWorkspace()
+    loadLicense()
   }, [])
+
+  const handleActivateLicense = async (): Promise<void> => {
+    const trimmed = licenseKeyInput.trim()
+    if (!trimmed) {
+      setLicenseMsg({ success: false, error: 'Please enter a valid Gumroad license key.' } as any)
+      return
+    }
+    setLicenseLoading(true)
+    setLicenseMsg(null)
+    try {
+      const res = await window.tiyan.license.verify(trimmed)
+      if (res.success) {
+        setLicenseStatus({ active: true, email: res.data?.email, verifiedAt: new Date().toISOString() })
+        setLicenseMsg({ success: true, text: `Successfully activated for ${res.data?.email || 'User'}! (${res.data?.tier || 'Pro'})` })
+        setLicenseKeyInput('')
+      } else {
+        setLicenseMsg({ success: false, text: res.error || 'Activation failed.' })
+      }
+    } catch (err: any) {
+      setLicenseMsg({ success: false, text: err.message || String(err) })
+    }
+    setLicenseLoading(false)
+  }
 
   const handleSaveApiKey = async (): Promise<void> => {
     const trimmed = apiKey.trim()
@@ -99,6 +136,60 @@ export default function SettingsTab({
       <div>
         <h2 className="text-xl font-bold text-slate-100">Application Settings &amp; Preferences</h2>
         <p className="text-xs text-slate-400">Configure OmniRoute authentication, workspace folder, and appearance.</p>
+      </div>
+
+      {/* Gumroad License Activation Card */}
+      <div className="bg-navy-800 border border-navy-700 rounded-2xl p-6 flex flex-col gap-4">
+        <div className="flex items-center justify-between">
+          <div>
+            <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-400">Gumroad License Activation</h3>
+            <p className="text-[11px] text-slate-400 mt-0.5">
+              Enter your Gumroad license key for TIYAN AI Pro. Verified online with offline HMAC caching.
+            </p>
+          </div>
+          <span className={`text-[10px] font-mono px-2.5 py-0.5 rounded border ${licenseStatus?.active ? 'text-emerald-400 bg-emerald-500/10 border-emerald-500/30' : 'text-amber-400 bg-amber-500/10 border-amber-500/30'}`}>
+            {licenseStatus?.active ? '🟢 PRO LICENSED' : '🟠 UNLICENSED'}
+          </span>
+        </div>
+
+        {licenseStatus?.active ? (
+          <div className="flex flex-col gap-2 p-4 rounded-xl bg-navy-900 border border-emerald-500/30 text-xs">
+            <div className="flex justify-between text-emerald-300 font-mono">
+              <span>Licensed Email: {licenseStatus.email || 'Verified User'}</span>
+              <span>Status: Active</span>
+            </div>
+            {licenseStatus.verifiedAt && (
+              <div className="text-[10px] text-slate-400 font-mono">
+                Last Verified: {new Date(licenseStatus.verifiedAt).toLocaleString()}
+              </div>
+            )}
+          </div>
+        ) : (
+          <div className="flex flex-col sm:flex-row gap-2">
+            <input
+              type="text"
+              value={licenseKeyInput}
+              onChange={(e) => setLicenseKeyInput(e.target.value)}
+              placeholder="Enter Gumroad License Key (e.g. 8F9E-3A2B-1C4D...)"
+              className="w-full bg-navy-900 border border-navy-700 rounded-xl px-4 py-2.5 text-xs text-slate-200 placeholder-slate-500 font-mono focus:outline-none focus:border-cyan-500 transition-colors flex-1"
+            />
+            <motion.button
+              onClick={handleActivateLicense}
+              disabled={licenseLoading}
+              className="px-5 py-2.5 rounded-xl text-xs font-semibold bg-gradient-to-r from-emerald-500 to-cyan-600 text-white shadow-lg shadow-emerald-500/20 hover:shadow-emerald-500/35 transition-all flex items-center justify-center gap-2 flex-shrink-0"
+              whileHover={!licenseLoading ? { scale: 1.02 } : {}}
+              whileTap={!licenseLoading ? { scale: 0.98 } : {}}
+            >
+              <span>{licenseLoading ? 'Verifying...' : 'Activate License'}</span>
+            </motion.button>
+          </div>
+        )}
+
+        {licenseMsg && (
+          <div className={`p-2.5 rounded-lg text-xs font-mono border ${licenseMsg.success ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300' : 'bg-red-500/10 border-red-500/30 text-red-300'}`}>
+            {licenseMsg.text}
+          </div>
+        )}
       </div>
 
       {/* OmniRoute Authentication Card */}
