@@ -198,7 +198,7 @@ export default function SettingsTab({
           <div>
             <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-400">OmniRoute API Authentication</h3>
             <p className="text-[11px] text-slate-400 mt-0.5">
-              OmniRoute (port 20128) requires a Bearer token. Loaded from <code className="text-cyan-400 font-mono">D:\Tiyan\.env</code> or entered below.
+              OmniRoute (port 20128) requires a Bearer token. Loaded from environment or entered below.
             </p>
           </div>
           <span className="text-[10px] font-mono text-cyan-400 bg-cyan-500/10 px-2 py-0.5 rounded border border-cyan-500/20">
