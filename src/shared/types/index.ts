@@ -82,6 +82,15 @@ export interface TiyanAPI {
       confirmed: boolean
     ) => Promise<CommandResult>
   }
+  license: {
+    verify: (key: string, productId?: string, testMode?: boolean) => Promise<{ success: boolean; data?: any; error?: string }>
+    getStatus: () => Promise<{ active: boolean; email?: string; verifiedAt?: string }>
+  }
+  companion: {
+    start: () => Promise<{ success: boolean; url: string; token: string; error?: string }>
+    stop: () => Promise<{ success: boolean }>
+    getStatus: () => Promise<{ isRunning: boolean; url: string; token: string }>
+  }
   tools: {
     openUrl: (url: string) => Promise<{ success: boolean; error?: string }>
     launchApp: (appNameOrPath: string) => Promise<{ success: boolean; error?: string }>

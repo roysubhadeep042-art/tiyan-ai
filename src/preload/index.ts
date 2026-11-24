@@ -55,8 +55,13 @@ const tiyanAPI: TiyanAPI = {
       ipcRenderer.invoke('ai:get-api-key', provider)
   },
   license: {
-    verify: (key: string, productId?: string) => ipcRenderer.invoke('license:verify', key, productId),
+    verify: (key: string, productId?: string, testMode?: boolean) => ipcRenderer.invoke('license:verify', key, productId, testMode),
     getStatus: () => ipcRenderer.invoke('license:status')
+  },
+  companion: {
+    start: () => ipcRenderer.invoke('companion:start'),
+    stop: () => ipcRenderer.invoke('companion:stop'),
+    getStatus: () => ipcRenderer.invoke('companion:status')
   },
   memory: {
     getConversations: (): Promise<any[]> => ipcRenderer.invoke('memory:get-conversations'),

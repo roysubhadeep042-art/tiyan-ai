@@ -6,6 +6,7 @@ import { memoryService } from './services/memoryService'
 import { voiceService } from './services/voiceService'
 import { desktopTools } from './services/desktopTools'
 import { licenseService } from './services/licenseService'
+import { companionServer } from './services/companionServer'
 
 // ─── Environment Loader ───────────────────────────────────────────────────────
 function loadEnv(): void {
@@ -150,14 +151,26 @@ ipcMain.handle('ai:get-api-key', (_, provider: string) => {
   return aiProviderManager.getCloudApiKey(provider)
 })
 
-ipcMain.handle('license:verify', async (_, key: string, productId?: string) => {
-  return await licenseService.verifyAndActivate(key, productId)
+ipcMain.handle('license:verify', async (_, key: string, productId?: string, testMode?: boolean) => {
+  return await licenseService.verifyAndActivate(key, productId, testMode)
 })
 
 ipcMain.handle('license:status', () => {
   const cached = licenseService.getCachedLicense()
   if (!cached) return { active: false }
   return { active: true, email: cached.email, verifiedAt: cached.verifiedAt }
+})
+
+ipcMain.handle('companion:start', () => {
+  return companionServer.start()
+})
+
+ipcMain.handle('companion:stop', () => {
+  return companionServer.stop()
+})
+
+ipcMain.handle('companion:status', () => {
+  return companionServer.getStatus()
 })
 
 ipcMain.handle(

@@ -18,19 +18,25 @@ export default function SettingsTab({
   const [keySaved, setKeySaved] = useState(false)
   const [workspacePath, setWorkspacePath] = useState('')
   const [workspaceStatus, setWorkspaceStatus] = useState<string | null>(null)
+
+  // Dodo Payments License State
   const [licenseKeyInput, setLicenseKeyInput] = useState('')
+  const [testMode, setTestMode] = useState(false)
   const [licenseStatus, setLicenseStatus] = useState<{ active: boolean; email?: string; verifiedAt?: string } | null>(null)
   const [licenseLoading, setLicenseLoading] = useState(false)
   const [licenseMsg, setLicenseMsg] = useState<{ success: boolean; text: string } | null>(null)
 
+  // Android Companion Bridge State
+  const [companionRunning, setCompanionRunning] = useState(false)
+  const [companionUrl, setCompanionUrl] = useState('')
+  const [companionToken, setCompanionToken] = useState('')
+  const [companionLoading, setCompanionLoading] = useState(false)
+
   useEffect(() => {
-    // Load current OmniRoute API key
     const loadKey = async (): Promise<void> => {
       try {
         const key = await window.tiyan.ai.getOmniRouteKey()
-        if (key) {
-          setApiKey(key)
-        }
+        if (key) setApiKey(key)
       } catch (err) {
         console.error('Failed to get OmniRoute API key:', err)
       }
@@ -39,9 +45,7 @@ export default function SettingsTab({
     const loadWorkspace = async (): Promise<void> => {
       try {
         const dir = await window.tiyan.workspace.getTargetDirectory()
-        if (dir) {
-          setWorkspacePath(dir)
-        }
+        if (dir) setWorkspacePath(dir)
       } catch (err) {
         console.error('Failed to get workspace directory:', err)
       }
@@ -56,21 +60,35 @@ export default function SettingsTab({
       }
     }
 
+    const loadCompanion = async (): Promise<void> => {
+      try {
+        if (window.tiyan.companion) {
+          const st = await window.tiyan.companion.getStatus()
+          setCompanionRunning(st.isRunning)
+          setCompanionUrl(st.url)
+          setCompanionToken(st.token)
+        }
+      } catch (err) {
+        console.error('Failed to load companion status:', err)
+      }
+    }
+
     loadKey()
     loadWorkspace()
     loadLicense()
+    loadCompanion()
   }, [])
 
   const handleActivateLicense = async (): Promise<void> => {
     const trimmed = licenseKeyInput.trim()
     if (!trimmed) {
-      setLicenseMsg({ success: false, error: 'Please enter a valid Gumroad license key.' } as any)
+      setLicenseMsg({ success: false, text: 'Please enter a valid Dodo Payments license key.' })
       return
     }
     setLicenseLoading(true)
     setLicenseMsg(null)
     try {
-      const res = await window.tiyan.license.verify(trimmed)
+      const res = await window.tiyan.license.verify(trimmed, 'pdt_0NsdQshlK53MIZsmJfFNL', testMode)
       if (res.success) {
         setLicenseStatus({ active: true, email: res.data?.email, verifiedAt: new Date().toISOString() })
         setLicenseMsg({ success: true, text: `Successfully activated for ${res.data?.email || 'User'}! (${res.data?.tier || 'Pro'})` })
@@ -82,6 +100,29 @@ export default function SettingsTab({
       setLicenseMsg({ success: false, text: err.message || String(err) })
     }
     setLicenseLoading(false)
+  }
+
+  const handleToggleCompanion = async (): Promise<void> => {
+    setCompanionLoading(true)
+    try {
+      if (companionRunning) {
+        await window.tiyan.companion.stop()
+        setCompanionRunning(false)
+        setCompanionUrl('')
+      } else {
+        const res = await window.tiyan.companion.start()
+        if (res.success) {
+          setCompanionRunning(true)
+          setCompanionUrl(res.url)
+          setCompanionToken(res.token)
+        } else {
+          alert(`Failed to start companion bridge: ${res.error}`)
+        }
+      }
+    } catch (err: any) {
+      alert(`Companion error: ${err.message || err}`)
+    }
+    setCompanionLoading(false)
   }
 
   const handleSaveApiKey = async (): Promise<void> => {
@@ -135,28 +176,39 @@ export default function SettingsTab({
     <div className="flex-1 flex flex-col p-6 overflow-y-auto gap-6 bg-navy-900">
       <div>
         <h2 className="text-xl font-bold text-slate-100">Application Settings &amp; Preferences</h2>
-        <p className="text-xs text-slate-400">Configure OmniRoute authentication, workspace folder, and appearance.</p>
+        <p className="text-xs text-slate-400">Configure Dodo Payments license, OmniRoute authentication, Android companion bridge, and workspace folder.</p>
       </div>
 
-      {/* Gumroad License Activation Card */}
+      {/* Dodo Payments License Activation Card */}
       <div className="bg-navy-800 border border-navy-700 rounded-2xl p-6 flex flex-col gap-4">
         <div className="flex items-center justify-between">
           <div>
-            <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-400">Gumroad License Activation</h3>
+            <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-400">Dodo Payments License Activation</h3>
             <p className="text-[11px] text-slate-400 mt-0.5">
-              Enter your Gumroad license key for TIYAN AI Pro. Verified online with offline HMAC caching.
+              Enter your Dodo Payments license key for TIYAN AI Pro (Product: <code className="text-cyan-400 font-mono">pdt_0NsdQshlK53MIZsmJfFNL</code>). Verified via Dodo REST API with offline HMAC caching.
             </p>
           </div>
-          <span className={`text-[10px] font-mono px-2.5 py-0.5 rounded border ${licenseStatus?.active ? 'text-emerald-400 bg-emerald-500/10 border-emerald-500/30' : 'text-amber-400 bg-amber-500/10 border-amber-500/30'}`}>
-            {licenseStatus?.active ? '🟢 PRO LICENSED' : '🟠 UNLICENSED'}
-          </span>
+          <div className="flex items-center gap-3">
+            <label className="flex items-center gap-1.5 text-[11px] text-slate-300 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={testMode}
+                onChange={(e) => setTestMode(e.target.checked)}
+                className="w-3.5 h-3.5 accent-cyan-500 rounded cursor-pointer"
+              />
+              <span>Test Mode</span>
+            </label>
+            <span className={`text-[10px] font-mono px-2.5 py-0.5 rounded border ${licenseStatus?.active ? 'text-emerald-400 bg-emerald-500/10 border-emerald-500/30' : 'text-amber-400 bg-amber-500/10 border-amber-500/30'}`}>
+              {licenseStatus?.active ? '🟢 PRO LICENSED' : '🟠 UNLICENSED'}
+            </span>
+          </div>
         </div>
 
         {licenseStatus?.active ? (
           <div className="flex flex-col gap-2 p-4 rounded-xl bg-navy-900 border border-emerald-500/30 text-xs">
             <div className="flex justify-between text-emerald-300 font-mono">
               <span>Licensed Email: {licenseStatus.email || 'Verified User'}</span>
-              <span>Status: Active</span>
+              <span>Status: Active (Dodo Payments)</span>
             </div>
             {licenseStatus.verifiedAt && (
               <div className="text-[10px] text-slate-400 font-mono">
@@ -170,7 +222,7 @@ export default function SettingsTab({
               type="text"
               value={licenseKeyInput}
               onChange={(e) => setLicenseKeyInput(e.target.value)}
-              placeholder="Enter Gumroad License Key (e.g. 8F9E-3A2B-1C4D...)"
+              placeholder="Enter Dodo Payments License Key (e.g. dodo_lic_...)"
               className="w-full bg-navy-900 border border-navy-700 rounded-xl px-4 py-2.5 text-xs text-slate-200 placeholder-slate-500 font-mono focus:outline-none focus:border-cyan-500 transition-colors flex-1"
             />
             <motion.button
@@ -180,7 +232,7 @@ export default function SettingsTab({
               whileHover={!licenseLoading ? { scale: 1.02 } : {}}
               whileTap={!licenseLoading ? { scale: 0.98 } : {}}
             >
-              <span>{licenseLoading ? 'Verifying...' : 'Activate License'}</span>
+              <span>{licenseLoading ? 'Verifying...' : 'Activate Pro'}</span>
             </motion.button>
           </div>
         )}
@@ -188,6 +240,78 @@ export default function SettingsTab({
         {licenseMsg && (
           <div className={`p-2.5 rounded-lg text-xs font-mono border ${licenseMsg.success ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300' : 'bg-red-500/10 border-red-500/30 text-red-300'}`}>
             {licenseMsg.text}
+          </div>
+        )}
+      </div>
+
+      {/* Android Companion Bridge Card */}
+      <div className="bg-navy-800 border border-navy-700 rounded-2xl p-6 flex flex-col gap-4">
+        <div className="flex items-center justify-between">
+          <div>
+            <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-400">Android Companion Bridge (Stage A)</h3>
+            <p className="text-[11px] text-slate-400 mt-0.5">
+              Host a local HTTP + WebSocket bridge on port 20130 to connect your Android phone (Chrome / Tailscale) to TIYAN AI.
+            </p>
+          </div>
+          <span className={`text-[10px] font-mono px-2.5 py-0.5 rounded border ${companionRunning ? 'text-cyan-400 bg-cyan-500/10 border-cyan-500/30' : 'text-slate-400 bg-slate-800 border-slate-700'}`}>
+            {companionRunning ? '🔵 RUNNING (:20130)' : '⚪ STOPPED'}
+          </span>
+        </div>
+
+        <div className="flex flex-col md:flex-row items-center justify-between gap-4">
+          <div className="flex flex-col gap-2 w-full flex-1">
+            <div className="text-xs text-slate-300">
+              {companionRunning ? (
+                <span>Connect from your Android browser using the secure LAN URL below:</span>
+              ) : (
+                <span>Start the companion server to generate your pairing URL and QR code.</span>
+              )}
+            </div>
+            {companionRunning && companionUrl && (
+              <div className="flex flex-col gap-2">
+                <input
+                  type="text"
+                  value={companionUrl}
+                  readOnly
+                  className="w-full bg-navy-900 border border-cyan-500/40 rounded-xl px-4 py-2 text-xs text-cyan-300 font-mono select-all"
+                />
+                <div className="text-[10px] text-slate-400 font-mono">
+                  Pairing Token: <span className="text-slate-200 select-all">{companionToken}</span>
+                </div>
+              </div>
+            )}
+          </div>
+
+          <motion.button
+            onClick={handleToggleCompanion}
+            disabled={companionLoading}
+            className={`px-5 py-3 rounded-xl text-xs font-semibold shadow-lg transition-all flex-shrink-0 ${
+              companionRunning
+                ? 'bg-red-500/20 border border-red-500/40 text-red-300 hover:bg-red-500/30'
+                : 'bg-gradient-to-r from-cyan-500 to-blue-600 text-white shadow-cyan-500/20 hover:shadow-cyan-500/35'
+            }`}
+            whileHover={{ scale: 1.02 }}
+            whileTap={{ scale: 0.98 }}
+          >
+            {companionLoading ? 'Processing...' : companionRunning ? 'Stop Mobile Bridge' : '🚀 Start Mobile Bridge'}
+          </motion.button>
+        </div>
+
+        {companionRunning && companionUrl && (
+          <div className="flex flex-col sm:flex-row items-center gap-4 p-4 rounded-xl bg-navy-900 border border-navy-700">
+            <div className="bg-white p-2 rounded-lg flex-shrink-0">
+              <img
+                src={`https://api.qrserver.com/v1/create-qr-code/?size=120x120&data=${encodeURIComponent(companionUrl)}`}
+                alt="Companion QR Code"
+                className="w-24 h-24 rounded"
+              />
+            </div>
+            <div className="flex flex-col gap-1 text-xs text-slate-300">
+              <div className="font-semibold text-slate-200">Scan with Android Camera or Chrome</div>
+              <p className="text-[11px] text-slate-400">
+                Point your phone camera at the QR code to instantly open TIYAN Mobile Companion on your Android device over local Wi-Fi or Tailscale.
+              </p>
+            </div>
           </div>
         )}
       </div>
