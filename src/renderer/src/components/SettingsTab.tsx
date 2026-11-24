@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react'
 import { motion } from 'framer-motion'
+import QRCode from 'qrcode'
 import { AppSettings } from '@shared/types/dashboard'
 
 interface SettingsTabProps {
@@ -31,6 +32,7 @@ export default function SettingsTab({
   const [companionUrl, setCompanionUrl] = useState('')
   const [companionToken, setCompanionToken] = useState('')
   const [companionLoading, setCompanionLoading] = useState(false)
+  const [qrCodeDataUrl, setQrCodeDataUrl] = useState('')
 
   useEffect(() => {
     const loadKey = async (): Promise<void> => {
@@ -67,6 +69,10 @@ export default function SettingsTab({
           setCompanionRunning(st.isRunning)
           setCompanionUrl(st.url)
           setCompanionToken(st.token)
+          if (st.isRunning && st.url) {
+            const qr = await QRCode.toDataURL(st.url, { width: 180, margin: 1 })
+            setQrCodeDataUrl(qr)
+          }
         }
       } catch (err) {
         console.error('Failed to load companion status:', err)
@@ -109,12 +115,15 @@ export default function SettingsTab({
         await window.tiyan.companion.stop()
         setCompanionRunning(false)
         setCompanionUrl('')
+        setQrCodeDataUrl('')
       } else {
         const res = await window.tiyan.companion.start()
         if (res.success) {
           setCompanionRunning(true)
           setCompanionUrl(res.url)
           setCompanionToken(res.token)
+          const qr = await QRCode.toDataURL(res.url, { width: 180, margin: 1 })
+          setQrCodeDataUrl(qr)
         } else {
           alert(`Failed to start companion bridge: ${res.error}`)
         }
@@ -300,11 +309,15 @@ export default function SettingsTab({
         {companionRunning && companionUrl && (
           <div className="flex flex-col sm:flex-row items-center gap-4 p-4 rounded-xl bg-navy-900 border border-navy-700">
             <div className="bg-white p-2 rounded-lg flex-shrink-0">
-              <img
-                src={`https://api.qrserver.com/v1/create-qr-code/?size=120x120&data=${encodeURIComponent(companionUrl)}`}
-                alt="Companion QR Code"
-                className="w-24 h-24 rounded"
-              />
+              {qrCodeDataUrl ? (
+                <img
+                  src={qrCodeDataUrl}
+                  alt="Companion QR Code"
+                  className="w-24 h-24 rounded"
+                />
+              ) : (
+                <div className="w-24 h-24 flex items-center justify-center text-[10px] text-slate-500 font-mono">Generating QR...</div>
+              )}
             </div>
             <div className="flex flex-col gap-1 text-xs text-slate-300">
               <div className="font-semibold text-slate-200">Scan with Android Camera or Chrome</div>
