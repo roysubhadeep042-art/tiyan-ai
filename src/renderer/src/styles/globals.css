@@ -19,9 +19,9 @@
   --scrollbar-thumb-hover: #2a4a8a;
 }
 
-:root[data-theme="dark"] {
+:root[data-theme="dark"], :root[data-theme="carbon-dark"] {
   --bg-app: #0d0d0f;
-  --bg-card: #17171b;
+  --bg-card: #16161a;
   --bg-card-hover: #202026;
   --bg-input: #111115;
   --border-subtle: #27272a;
@@ -35,9 +35,9 @@
   --scrollbar-thumb-hover: #3f3f46;
 }
 
-:root[data-theme="midnight"] {
+:root[data-theme="midnight"], :root[data-theme="midnight-violet"] {
   --bg-app: #0b0716;
-  --bg-card: #140d26;
+  --bg-card: #150e28;
   --bg-card-hover: #1c1235;
   --bg-input: #090512;
   --border-subtle: #2a1b4e;

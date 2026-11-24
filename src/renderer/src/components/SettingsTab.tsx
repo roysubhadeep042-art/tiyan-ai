@@ -20,6 +20,14 @@ export default function SettingsTab({
   const [workspacePath, setWorkspacePath] = useState('')
   const [workspaceStatus, setWorkspaceStatus] = useState<string | null>(null)
 
+  // Direct Cloud API Fallback State
+  const [directProvider, setDirectProvider] = useState<'openai' | 'anthropic' | 'gemini' | 'groq'>('anthropic')
+  const [directBaseUrl, setDirectBaseUrl] = useState('https://api.anthropic.com/v1')
+  const [directModel, setDirectModel] = useState('claude-3-5-sonnet-20241022')
+  const [directKey, setDirectKey] = useState('')
+  const [directEnabled, setDirectEnabled] = useState(false)
+  const [directSaved, setDirectSaved] = useState(false)
+
   // Dodo Payments License State
   const [licenseKeyInput, setLicenseKeyInput] = useState('')
   const [testMode, setTestMode] = useState(false)
@@ -83,6 +91,14 @@ export default function SettingsTab({
     loadWorkspace()
     loadLicense()
     loadCompanion()
+
+    if (settings.anthropicApiKey) {
+      setDirectKey(settings.anthropicApiKey)
+    } else if (settings.openaiApiKey) {
+      setDirectKey(settings.openaiApiKey)
+    } else if (settings.geminiApiKey) {
+      setDirectKey(settings.geminiApiKey)
+    }
   }, [])
 
   const handleActivateLicense = async (): Promise<void> => {
@@ -151,6 +167,20 @@ export default function SettingsTab({
     } catch (err: any) {
       alert(`Failed to save API key: ${err.message || err}`)
     }
+  }
+
+  const handleSaveDirectApi = (): void => {
+    const updated: AppSettings = { ...settings }
+    if (directProvider === 'anthropic') {
+      updated.anthropicApiKey = directKey.trim()
+    } else if (directProvider === 'openai') {
+      updated.openaiApiKey = directKey.trim()
+    } else if (directProvider === 'gemini') {
+      updated.geminiApiKey = directKey.trim()
+    }
+    onUpdateSettings(updated)
+    setDirectSaved(true)
+    setTimeout(() => setDirectSaved(false), 3000)
   }
 
   const handleSelectWorkspace = async (): Promise<void> => {
@@ -379,6 +409,111 @@ export default function SettingsTab({
         )}
       </div>
 
+      {/* DIRECT CLOUD API FALLBACK (OPENAI / ANTHROPIC / GEMINI / GROQ) */}
+      <div className="bg-navy-800 border border-navy-700 rounded-2xl p-6 flex flex-col gap-5">
+        <div className="flex items-center justify-between flex-wrap gap-3">
+          <div>
+            <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-300">DIRECT CLOUD API FALLBACK (OPENAI / ANTHROPIC / GEMINI / GROQ)</h3>
+            <p className="text-[11px] text-slate-400 mt-0.5">
+              Configure direct cloud API keys and fallback endpoints for zero-gateway redundancy.
+            </p>
+          </div>
+          <div className="flex items-center gap-3">
+            <label className="flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={directEnabled}
+                onChange={(e) => setDirectEnabled(e.target.checked)}
+                className="w-4 h-4 accent-cyan-500 rounded cursor-pointer"
+              />
+              <span className="font-semibold">Enable Direct Fallback</span>
+            </label>
+            <span className={`text-[10px] font-mono px-2 py-0.5 rounded border ${directEnabled ? 'text-cyan-400 bg-cyan-500/10 border-cyan-500/30' : 'text-slate-400 bg-slate-800 border-slate-700'}`}>
+              {directEnabled ? '🟢 ENABLED' : '⚪ DISABLED'}
+            </span>
+          </div>
+        </div>
+
+        {/* Preset Buttons */}
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+          {[
+            { id: 'anthropic', name: 'Anthropic', url: 'https://api.anthropic.com/v1', model: 'claude-3-5-sonnet-20241022' },
+            { id: 'openai', name: 'OpenAI', url: 'https://api.openai.com/v1', model: 'gpt-4o' },
+            { id: 'gemini', name: 'Google Gemini', url: 'https://generativelanguage.googleapis.com/v1beta', model: 'gemini-1.5-pro' },
+            { id: 'groq', name: 'Groq', url: 'https://api.groq.com/openai/v1', model: 'llama-3.3-70b-versatile' }
+          ].map((p) => (
+            <button
+              key={p.id}
+              onClick={() => {
+                setDirectProvider(p.id as any)
+                setDirectBaseUrl(p.url)
+                setDirectModel(p.model)
+                if (p.id === 'anthropic' && settings.anthropicApiKey) setDirectKey(settings.anthropicApiKey)
+                else if (p.id === 'openai' && settings.openaiApiKey) setDirectKey(settings.openaiApiKey)
+                else if (p.id === 'gemini' && settings.geminiApiKey) setDirectKey(settings.geminiApiKey)
+                else setDirectKey('')
+              }}
+              className={`p-3 rounded-xl border text-xs font-semibold transition-all flex flex-col items-center gap-1 ${
+                directProvider === p.id
+                  ? 'bg-cyan-500/15 border-cyan-500 text-cyan-300 shadow-sm'
+                  : 'bg-navy-900 border-navy-700 text-slate-400 hover:border-slate-600'
+              }`}
+            >
+              <span>{p.name}</span>
+              <span className="text-[10px] font-mono text-slate-500 font-normal">{p.id}</span>
+            </button>
+          ))}
+        </div>
+
+        {/* Inputs */}
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div className="flex flex-col gap-1.5">
+            <label className="text-[11px] text-slate-400 font-mono">Base URL Endpoint</label>
+            <input
+              type="text"
+              value={directBaseUrl}
+              onChange={(e) => setDirectBaseUrl(e.target.value)}
+              placeholder="https://api.anthropic.com/v1"
+              className="bg-navy-900 border border-navy-700 rounded-xl px-4 py-2.5 text-xs text-slate-200 font-mono focus:outline-none focus:border-cyan-500"
+            />
+          </div>
+          <div className="flex flex-col gap-1.5">
+            <label className="text-[11px] text-slate-400 font-mono">Default Model ID</label>
+            <input
+              type="text"
+              value={directModel}
+              onChange={(e) => setDirectModel(e.target.value)}
+              placeholder="claude-3-5-sonnet-20241022"
+              className="bg-navy-900 border border-navy-700 rounded-xl px-4 py-2.5 text-xs text-slate-200 font-mono focus:outline-none focus:border-cyan-500"
+            />
+          </div>
+        </div>
+
+        <div className="flex flex-col sm:flex-row gap-2">
+          <input
+            type="password"
+            value={directKey}
+            onChange={(e) => setDirectKey(e.target.value)}
+            placeholder={`Enter ${directProvider.toUpperCase()} API Key (sk-ant-... or sk-proj-...)`}
+            className="bg-navy-900 border border-navy-700 rounded-xl px-4 py-2.5 text-xs text-slate-200 font-mono focus:outline-none focus:border-cyan-500 flex-1"
+          />
+          <motion.button
+            onClick={handleSaveDirectApi}
+            className="px-5 py-2.5 rounded-xl text-xs font-semibold bg-gradient-to-r from-cyan-500 to-blue-600 text-white shadow-lg shadow-cyan-500/20 hover:shadow-cyan-500/35 transition-all flex items-center justify-center gap-2 flex-shrink-0"
+            whileHover={{ scale: 1.02 }}
+            whileTap={{ scale: 0.98 }}
+          >
+            <span>{directSaved ? '✅ Saved!' : 'Save Direct API'}</span>
+          </motion.button>
+        </div>
+
+        {directSaved && (
+          <div className="p-2.5 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-xs text-emerald-300 font-mono">
+            Direct Cloud API Fallback credentials saved successfully!
+          </div>
+        )}
+      </div>
+
       {/* Target Project Workspace Card */}
       <div className="bg-navy-800 border border-navy-700 rounded-2xl p-6 flex flex-col gap-4">
         <div className="flex items-center justify-between">
@@ -447,8 +582,8 @@ export default function SettingsTab({
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
           {[
             { id: 'navy', name: 'Deep Navy (Default)', desc: 'Electric blue and cyan futuristic look' },
-            { id: 'dark', name: 'Carbon Dark', desc: 'Sleek neutral dark grey theme' },
-            { id: 'midnight', name: 'Midnight Violet', desc: 'Deep purple and indigo accent theme' }
+            { id: 'carbon-dark', name: 'Carbon Dark', desc: 'Sleek neutral dark grey theme' },
+            { id: 'midnight-violet', name: 'Midnight Violet', desc: 'Deep purple and obsidian accent theme' }
           ].map((t) => (
             <div
               key={t.id}
@@ -489,16 +624,6 @@ export default function SettingsTab({
               className="w-4 h-4 accent-cyan-500 rounded cursor-pointer"
             />
           </div>
-        </div>
-      </div>
-
-      {/* About & Developer Attribution */}
-      <div className="bg-navy-800/60 border border-navy-700/60 rounded-2xl p-5 flex items-center justify-between text-xs text-slate-400">
-        <div>
-          <span className="font-semibold text-slate-300">TIYAN AI</span> v0.1.0 (Windows 11 Edition)
-        </div>
-        <div className="text-cyan-400 font-medium">
-          Developed by Subhadeep Roy (শুভদীপ রায়)
         </div>
       </div>
     </div>

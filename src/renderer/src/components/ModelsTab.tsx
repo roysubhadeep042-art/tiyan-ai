@@ -40,7 +40,7 @@ export default function ModelsTab({
       <div className="flex items-center justify-between flex-wrap gap-4">
         <div>
           <h2 className="text-xl font-bold text-slate-100">AI Model &amp; Provider Selector</h2>
-          <p className="text-xs text-slate-400">Manage local Ollama models and cloud OmniRoute gateways.</p>
+          <p className="text-xs text-slate-400">Manage local Ollama models, cloud OmniRoute gateways, and direct cloud API fallback.</p>
         </div>
         <button
           onClick={handleRefreshModels}
@@ -54,7 +54,7 @@ export default function ModelsTab({
       {/* Provider Switcher */}
       <div className="bg-navy-800 border border-navy-700 rounded-2xl p-6 flex flex-col gap-4">
         <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-400">Active AI Provider</h3>
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
           <div
             onClick={() => onUpdateSettings({ ...settings, activeProvider: 'ollama' })}
             className={`p-4 rounded-xl border cursor-pointer transition-all flex items-center justify-between ${
@@ -93,6 +93,28 @@ export default function ModelsTab({
               </div>
             </div>
             {settings.activeProvider === 'omniroute' && (
+              <span className="text-xs font-mono bg-cyan-500/20 text-cyan-300 px-2.5 py-1 rounded-full border border-cyan-500/30">
+                Active
+              </span>
+            )}
+          </div>
+
+          <div
+            onClick={() => onUpdateSettings({ ...settings, activeProvider: 'anthropic' })}
+            className={`p-4 rounded-xl border cursor-pointer transition-all flex items-center justify-between ${
+              settings.activeProvider === 'anthropic' || settings.activeProvider === 'openai' || settings.activeProvider === 'gemini'
+                ? 'bg-cyan-500/10 border-cyan-500 shadow-[0_0_20px_rgba(6,182,212,0.15)] text-cyan-300'
+                : 'bg-navy-900/60 border-navy-700 text-slate-400 hover:border-slate-600'
+            }`}
+          >
+            <div className="flex items-center gap-3">
+              <span className="text-2xl">☁️</span>
+              <div>
+                <div className="text-sm font-bold text-slate-100">Direct Cloud API (Cloud Keys)</div>
+                <div className="text-xs text-slate-400 font-mono">Anthropic / OpenAI / Gemini / Groq</div>
+              </div>
+            </div>
+            {(settings.activeProvider === 'anthropic' || settings.activeProvider === 'openai' || settings.activeProvider === 'gemini') && (
               <span className="text-xs font-mono bg-cyan-500/20 text-cyan-300 px-2.5 py-1 rounded-full border border-cyan-500/30">
                 Active
               </span>
