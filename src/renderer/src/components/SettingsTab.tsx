@@ -452,7 +452,14 @@ export default function SettingsTab({
           ].map((t) => (
             <div
               key={t.id}
-              onClick={() => onUpdateSettings({ ...settings, theme: t.id as any })}
+              onClick={() => {
+                const updated = { ...settings, theme: t.id as any }
+                onUpdateSettings(updated)
+                document.documentElement.setAttribute('data-theme', t.id)
+                try {
+                  localStorage.setItem('tiyan_theme', t.id)
+                } catch {}
+              }}
               className={`p-4 rounded-xl border cursor-pointer transition-all flex flex-col gap-2 ${
                 settings.theme === t.id
                   ? 'bg-cyan-500/10 border-cyan-500 text-cyan-300 shadow-md'

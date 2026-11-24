@@ -2,7 +2,56 @@
 @tailwind components;
 @tailwind utilities;
 
-/* ── Base reset ── */
+/* ── Theme CSS Variables Definition ── */
+:root, :root[data-theme="navy"] {
+  --bg-app: #050d1a;
+  --bg-card: #0b1829;
+  --bg-card-hover: #10223b;
+  --bg-input: #060e1c;
+  --border-subtle: #1e293b;
+  --border-active: #06b6d4;
+  --accent-primary: #06b6d4;
+  --accent-secondary: #3b82f6;
+  --accent-glow: rgba(6, 182, 212, 0.25);
+  --text-primary: #f8fafc;
+  --text-secondary: #94a3b8;
+  --scrollbar-thumb: #1a3060;
+  --scrollbar-thumb-hover: #2a4a8a;
+}
+
+:root[data-theme="dark"] {
+  --bg-app: #0d0d0f;
+  --bg-card: #17171b;
+  --bg-card-hover: #202026;
+  --bg-input: #111115;
+  --border-subtle: #27272a;
+  --border-active: #10b981;
+  --accent-primary: #10b981;
+  --accent-secondary: #06b6d4;
+  --accent-glow: rgba(16, 185, 129, 0.25);
+  --text-primary: #fafafa;
+  --text-secondary: #a1a1aa;
+  --scrollbar-thumb: #27272a;
+  --scrollbar-thumb-hover: #3f3f46;
+}
+
+:root[data-theme="midnight"] {
+  --bg-app: #0b0716;
+  --bg-card: #140d26;
+  --bg-card-hover: #1c1235;
+  --bg-input: #090512;
+  --border-subtle: #2a1b4e;
+  --border-active: #8b5cf6;
+  --accent-primary: #8b5cf6;
+  --accent-secondary: #a855f7;
+  --accent-glow: rgba(139, 92, 246, 0.25);
+  --text-primary: #f5f3ff;
+  --text-secondary: #a78bfa;
+  --scrollbar-thumb: #3b2370;
+  --scrollbar-thumb-hover: #52319c;
+}
+
+/* ── Base reset & Theme variables mapping ── */
 *, *::before, *::after {
   box-sizing: border-box;
   margin: 0;
@@ -16,12 +65,13 @@ html, body, #root {
 }
 
 body {
-  background-color: #050d1a;
-  color: #e2eaf8;
+  background-color: var(--bg-app);
+  color: var(--text-primary);
   font-family: 'Inter', system-ui, sans-serif;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   user-select: none;
+  transition: background-color 0.3s ease, color 0.3s ease;
 }
 
 /* ── Scrollbar styling ── */
@@ -29,18 +79,18 @@ body {
   width: 6px;
 }
 ::-webkit-scrollbar-track {
-  background: #0a1628;
+  background: var(--bg-app);
 }
 ::-webkit-scrollbar-thumb {
-  background: #1a3060;
+  background: var(--scrollbar-thumb);
   border-radius: 3px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: #2a4a8a;
+  background: var(--scrollbar-thumb-hover);
 }
 
 /* ── Selection ── */
 ::selection {
-  background: rgba(6, 182, 212, 0.25);
-  color: #e2eaf8;
+  background: var(--accent-glow);
+  color: var(--text-primary);
 }
