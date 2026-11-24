@@ -581,7 +581,7 @@ export default function SettingsTab({
         <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-400">Appearance &amp; Theme</h3>
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
           {[
-            { id: 'navy', name: 'Deep Navy (Default)', desc: 'Electric blue and cyan futuristic look' },
+            { id: 'deep-navy', name: 'Deep Navy (Default)', desc: 'Electric blue and cyan futuristic look' },
             { id: 'carbon-dark', name: 'Carbon Dark', desc: 'Sleek neutral dark grey theme' },
             { id: 'midnight-violet', name: 'Midnight Violet', desc: 'Deep purple and obsidian accent theme' }
           ].map((t) => (

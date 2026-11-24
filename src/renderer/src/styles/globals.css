@@ -2,53 +2,76 @@
 @tailwind components;
 @tailwind utilities;
 
-/* ── Theme CSS Variables Definition ── */
-:root, :root[data-theme="navy"] {
-  --bg-app: #050d1a;
-  --bg-card: #0b1829;
-  --bg-card-hover: #10223b;
-  --bg-input: #060e1c;
-  --border-subtle: #1e293b;
-  --border-active: #06b6d4;
-  --accent-primary: #06b6d4;
-  --accent-secondary: #3b82f6;
-  --accent-glow: rgba(6, 182, 212, 0.25);
-  --text-primary: #f8fafc;
-  --text-secondary: #94a3b8;
-  --scrollbar-thumb: #1a3060;
-  --scrollbar-thumb-hover: #2a4a8a;
+/* ── Theme CSS Variables Definition with !important ── */
+:root, :root[data-theme="navy"], :root[data-theme="deep-navy"] {
+  --bg-app: #050d1a !important;
+  --bg-card: #0b1829 !important;
+  --bg-card-hover: #10223b !important;
+  --bg-input: #060e1c !important;
+  --border-subtle: #1e293b !important;
+  --border-active: #06b6d4 !important;
+  --accent-primary: #06b6d4 !important;
+  --accent-secondary: #3b82f6 !important;
+  --accent-glow: rgba(6, 182, 212, 0.25) !important;
+  --text-primary: #f8fafc !important;
+  --text-secondary: #94a3b8 !important;
+  --scrollbar-thumb: #1a3060 !important;
+  --scrollbar-thumb-hover: #2a4a8a !important;
 }
 
 :root[data-theme="dark"], :root[data-theme="carbon-dark"] {
-  --bg-app: #0d0d0f;
-  --bg-card: #16161a;
-  --bg-card-hover: #202026;
-  --bg-input: #111115;
-  --border-subtle: #27272a;
-  --border-active: #10b981;
-  --accent-primary: #10b981;
-  --accent-secondary: #06b6d4;
-  --accent-glow: rgba(16, 185, 129, 0.25);
-  --text-primary: #fafafa;
-  --text-secondary: #a1a1aa;
-  --scrollbar-thumb: #27272a;
-  --scrollbar-thumb-hover: #3f3f46;
+  --bg-app: #0d0d0f !important;
+  --bg-card: #16161a !important;
+  --bg-card-hover: #202026 !important;
+  --bg-input: #111115 !important;
+  --border-subtle: #27272a !important;
+  --border-active: #10b981 !important;
+  --accent-primary: #10b981 !important;
+  --accent-secondary: #06b6d4 !important;
+  --accent-glow: rgba(16, 185, 129, 0.25) !important;
+  --text-primary: #fafafa !important;
+  --text-secondary: #a1a1aa !important;
+  --scrollbar-thumb: #27272a !important;
+  --scrollbar-thumb-hover: #3f3f46 !important;
 }
 
 :root[data-theme="midnight"], :root[data-theme="midnight-violet"] {
-  --bg-app: #0b0716;
-  --bg-card: #150e28;
-  --bg-card-hover: #1c1235;
-  --bg-input: #090512;
-  --border-subtle: #2a1b4e;
-  --border-active: #8b5cf6;
-  --accent-primary: #8b5cf6;
-  --accent-secondary: #a855f7;
-  --accent-glow: rgba(139, 92, 246, 0.25);
-  --text-primary: #f5f3ff;
-  --text-secondary: #a78bfa;
-  --scrollbar-thumb: #3b2370;
-  --scrollbar-thumb-hover: #52319c;
+  --bg-app: #0b0716 !important;
+  --bg-card: #150e28 !important;
+  --bg-card-hover: #1c1235 !important;
+  --bg-input: #090512 !important;
+  --border-subtle: #2a1b4e !important;
+  --border-active: #8b5cf6 !important;
+  --accent-primary: #8b5cf6 !important;
+  --accent-secondary: #a855f7 !important;
+  --accent-glow: rgba(139, 92, 246, 0.25) !important;
+  --text-primary: #f5f3ff !important;
+  --text-secondary: #a78bfa !important;
+  --scrollbar-thumb: #3b2370 !important;
+  --scrollbar-thumb-hover: #52319c !important;
+}
+
+/* ── Force direct background and surface color overrides on theme selectors ── */
+html[data-theme="carbon-dark"], body[data-theme="carbon-dark"],
+html[data-theme="carbon-dark"] .bg-navy-900, body[data-theme="carbon-dark"] .bg-navy-900 {
+  background-color: #0d0d0f !important;
+}
+html[data-theme="carbon-dark"] .bg-navy-800, body[data-theme="carbon-dark"] .bg-navy-800 {
+  background-color: #16161a !important;
+}
+html[data-theme="carbon-dark"] .border-navy-700, body[data-theme="carbon-dark"] .border-navy-700 {
+  border-color: #27272a !important;
+}
+
+html[data-theme="midnight-violet"], body[data-theme="midnight-violet"],
+html[data-theme="midnight-violet"] .bg-navy-900, body[data-theme="midnight-violet"] .bg-navy-900 {
+  background-color: #0b0716 !important;
+}
+html[data-theme="midnight-violet"] .bg-navy-800, body[data-theme="midnight-violet"] .bg-navy-800 {
+  background-color: #150e28 !important;
+}
+html[data-theme="midnight-violet"] .border-navy-700, body[data-theme="midnight-violet"] .border-navy-700 {
+  border-color: #2a1b4e !important;
 }
 
 /* ── Base reset & Theme variables mapping ── */
