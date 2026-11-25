@@ -626,6 +626,21 @@ export default function SettingsTab({
           </div>
         </div>
       </div>
+
+      {/* Developer Attribution Footer */}
+      <footer className="mt-auto pt-6 pb-2 border-t border-navy-700/60 flex flex-col sm:flex-row items-center justify-between text-xs text-slate-400 gap-2">
+        <div className="flex items-center gap-2 text-slate-500 text-[11px] font-mono">
+          <span className="w-1.5 h-1.5 rounded-full bg-cyan-400/80 shadow-[0_0_8px_rgba(6,182,212,0.6)]" />
+          <span className="tracking-wider uppercase">TIYAN AI</span>
+          <span>&bull;</span>
+          <span>Settings &amp; Configuration</span>
+        </div>
+        <div className="flex items-center gap-1.5 text-xs text-slate-400">
+          <span>Developed by</span>
+          <span className="font-medium text-slate-200">Subhadeep Roy</span>
+          <span className="text-cyan-400/90 font-medium">(শুভদীপ রায়)</span>
+        </div>
+      </footer>
     </div>
   )
 }

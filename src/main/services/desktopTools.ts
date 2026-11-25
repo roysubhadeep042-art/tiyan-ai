@@ -13,6 +13,13 @@ import {
 } from '../../shared/types/dashboard'
 import { aiProviderManager } from './aiProvider'
 
+export interface DesktopActionIntent {
+  type: 'open_url' | 'open_browser' | 'launch_app'
+  url?: string
+  browser?: string
+  appName?: string
+}
+
 export class DesktopToolsRegistry {
   private targetDirectory: string = ''
 
@@ -177,11 +184,189 @@ export class DesktopToolsRegistry {
   }
 
   /**
-   * Check if a user's prompt explicitly asks about files, folders, code, or workspace.
-   * Returns false for general greetings, general queries, or desktop actions so tools are never run unprompted.
+   * Check if a prompt asks for desktop actions: launching apps, opening browser, or visiting URLs
+   */
+  public detectDesktopIntent(prompt: string): DesktopActionIntent | null {
+    if (!prompt || typeof prompt !== 'string') return null
+    const trimmed = prompt.trim()
+    if (!trimmed) return null
+
+    // Ignore purely informational or explanatory queries
+    if (/^(how to|how do|how can|why|what is|what are|explain|tell me about)\b/i.test(trimmed)) {
+      return null
+    }
+
+    const lower = trimmed.toLowerCase()
+
+    // WhatsApp share intent: "share ... to whatsapp", "send ... on whatsapp", "share ... on whatsapp"
+    const whatsappShareMatch = lower.match(/(?:share|send)\s+(.+?)\s+(?:to|on)\s+whatsapp\b/i)
+    if (whatsappShareMatch) {
+      const text = whatsappShareMatch[1].trim()
+      const encodedText = encodeURIComponent(text)
+      return {
+        type: 'open_url',
+        url: `https://web.whatsapp.com/send?text=${encodedText}`
+      }
+    }
+
+    // Check for an action trigger verb
+    const hasActionVerb = /\b(open|launch|start|run|browse|go to|goto|visit|navigate to)\b/i.test(lower)
+    if (!hasActionVerb) {
+      // Also catch direct URL inputs like "youtube.com" or "https://..."
+      if (/^https?:\/\/[^\s]+$/i.test(trimmed) || /^[a-zA-Z0-9-]+\.(com|org|net|io|dev|ai|in|co|tv|app)(\/[^\s]*)?$/i.test(trimmed)) {
+        return {
+          type: 'open_url',
+          url: trimmed.startsWith('http') ? trimmed : `https://${trimmed}`
+        }
+      }
+      return null
+    }
+
+    // Extract target browser if explicitly specified
+    let targetBrowser: string | undefined = undefined
+    if (/\b(on|in|using|with)\s+(google\s+chrome|chrome)\b/i.test(lower) || /\bchrome\b/i.test(lower)) {
+      targetBrowser = 'chrome'
+    } else if (/\b(on|in|using|with)\s+(microsoft\s+edge|edge|msedge)\b/i.test(lower) || /\b(msedge|edge)\b/i.test(lower)) {
+      targetBrowser = 'edge'
+    } else if (/\b(on|in|using|with)\s+(firefox|mozilla)\b/i.test(lower) || /\bfirefox\b/i.test(lower)) {
+      targetBrowser = 'firefox'
+    } else if (/\b(on|in|using|with)\s+(brave)\b/i.test(lower) || /\bbrave\b/i.test(lower)) {
+      targetBrowser = 'brave'
+    }
+
+    // 1. Direct explicit URL or domain in the prompt (e.g. "open youtube.com on chrome", "go to https://github.com")
+    const urlMatch = trimmed.match(/https?:\/\/[^\s"'<>]+/i)
+    if (urlMatch) {
+      return {
+        type: 'open_url',
+        url: urlMatch[0],
+        browser: targetBrowser
+      }
+    }
+
+    const domainMatch = trimmed.match(/\b([a-zA-Z0-9-]+\.(com|org|net|io|dev|ai|in|co|edu|gov|tv|app|me|info|cc|xyz|tech|online|store))(\/[^\s"'<>]*)?\b/i)
+    if (domainMatch) {
+      return {
+        type: 'open_url',
+        url: `https://${domainMatch[0]}`,
+        browser: targetBrowser
+      }
+    }
+
+    // 2. Known popular sites (e.g. "open youtube on chrome", "open google", "launch reddit")
+    const KNOWN_SITES: Record<string, string> = {
+      youtube: 'https://www.youtube.com',
+      yt: 'https://www.youtube.com',
+      google: 'https://www.google.com',
+      gmail: 'https://mail.google.com',
+      github: 'https://www.github.com',
+      reddit: 'https://www.reddit.com',
+      twitter: 'https://x.com',
+      x: 'https://x.com',
+      facebook: 'https://www.facebook.com',
+      instagram: 'https://www.instagram.com',
+      linkedin: 'https://www.linkedin.com',
+      chatgpt: 'https://chatgpt.com',
+      netflix: 'https://www.netflix.com',
+      spotify: 'https://open.spotify.com',
+      amazon: 'https://www.amazon.com',
+      wikipedia: 'https://www.wikipedia.org',
+      twitch: 'https://www.twitch.tv',
+      discord: 'https://discord.com/app',
+      whatsapp: 'https://web.whatsapp.com',
+      // WhatsApp share intent
+      whatsapp_send: 'https://web.whatsapp.com/send?text='
+    }
+
+    for (const [siteKey, siteUrl] of Object.entries(KNOWN_SITES)) {
+      const siteRegex = new RegExp(`\\b${siteKey}\\b`, 'i')
+      if (siteRegex.test(lower)) {
+        return {
+          type: 'open_url',
+          url: siteUrl,
+          browser: targetBrowser
+        }
+      }
+    }
+
+    // 3. Generic "open (my/the) browser" (e.g. "open my browser", "launch browser", "start the browser")
+    if (/\b(browser|web browser|internet)\b/i.test(lower)) {
+      return {
+        type: 'open_browser',
+        url: 'https://www.google.com',
+        browser: targetBrowser
+      }
+    }
+
+    // 4. Known desktop applications (e.g. "open notepad", "launch calculator", "open vs code", "open settings")
+    const KNOWN_APPS: Record<string, string> = {
+      notepad: 'notepad',
+      calc: 'calc',
+      calculator: 'calc',
+      explorer: 'explorer',
+      'file explorer': 'explorer',
+      files: 'explorer',
+      folder: 'explorer',
+      code: 'code',
+      vscode: 'code',
+      'vs code': 'code',
+      terminal: 'terminal',
+      wt: 'terminal',
+      'windows terminal': 'terminal',
+      cmd: 'cmd',
+      'command prompt': 'cmd',
+      powershell: 'powershell',
+      taskmgr: 'taskmgr',
+      'task manager': 'taskmgr',
+      taskmanager: 'taskmgr',
+      paint: 'paint',
+      mspaint: 'paint',
+      settings: 'settings',
+      'windows settings': 'settings',
+      chrome: 'chrome',
+      'google chrome': 'chrome',
+      edge: 'edge',
+      msedge: 'edge',
+      'microsoft edge': 'edge',
+      firefox: 'firefox',
+      brave: 'brave'
+    }
+
+    for (const [appKey, appVal] of Object.entries(KNOWN_APPS)) {
+      const appRegex = new RegExp(`\\b${appKey}\\b`, 'i')
+      if (appRegex.test(lower)) {
+        if (['chrome', 'edge', 'firefox', 'brave'].includes(appVal)) {
+          return {
+            type: 'open_browser',
+            browser: appVal,
+            url: 'https://www.google.com'
+          }
+        }
+        return {
+          type: 'launch_app',
+          appName: appVal
+        }
+      }
+    }
+
+    return null
+  }
+
+  public isDesktopActionPrompt(prompt: string): boolean {
+    return this.detectDesktopIntent(prompt) !== null
+  }
+
+  /**
+   * Check if a user's prompt explicitly asks about files, folders, code, workspace, or desktop actions.
+   * Returns false for general greetings or general queries so tools are never run unprompted.
    */
   public isWorkspaceRelevantPrompt(prompt: string): boolean {
-    return this.isWorkspacePrompt(prompt) || this.isSystemFilePrompt(prompt) || this.isWebSearchPrompt(prompt)
+    return (
+      this.isWorkspacePrompt(prompt) ||
+      this.isSystemFilePrompt(prompt) ||
+      this.isWebSearchPrompt(prompt) ||
+      this.isDesktopActionPrompt(prompt)
+    )
   }
 
   // ── Resolve System Folders (Downloads, Desktop, Documents, C:\, D:\) ─────────
@@ -659,60 +844,163 @@ export class DesktopToolsRegistry {
   }
 
   // ── Safe Desktop Actions ───────────────────────────────────────────────────
-  public async openUrl(urlStr: string): Promise<{ success: boolean; error?: string }> {
+  public async openUrl(urlStr: string, browser?: string): Promise<{ success: boolean; url: string; browser?: string; error?: string }> {
     try {
-      const parsed = new URL(urlStr)
-      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-        return { success: false, error: 'Only http and https protocols are permitted.' }
+      let target = (urlStr || '').trim()
+      if (!target) {
+        target = 'https://www.google.com'
+      } else if (!/^https?:\/\//i.test(target)) {
+        target = `https://${target}`
       }
-      await shell.openExternal(urlStr)
-      return { success: true }
+
+      const parsed = new URL(target)
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+        return { success: false, url: target, error: 'Only http and https protocols are permitted.' }
+      }
+
+      const bLower = (browser || '').toLowerCase().trim()
+      if (process.platform === 'win32' && bLower) {
+        if (bLower.includes('chrome')) {
+          exec(`start chrome "${target}"`, (err) => {
+            if (err) shell.openExternal(target).catch(() => {})
+          })
+          return { success: true, url: target, browser: 'chrome' }
+        } else if (bLower.includes('edge') || bLower.includes('msedge')) {
+          exec(`start msedge "${target}"`, (err) => {
+            if (err) shell.openExternal(target).catch(() => {})
+          })
+          return { success: true, url: target, browser: 'edge' }
+        } else if (bLower.includes('firefox')) {
+          exec(`start firefox "${target}"`, (err) => {
+            if (err) shell.openExternal(target).catch(() => {})
+          })
+          return { success: true, url: target, browser: 'firefox' }
+        } else if (bLower.includes('brave')) {
+          exec(`start brave "${target}"`, (err) => {
+            if (err) shell.openExternal(target).catch(() => {})
+          })
+          return { success: true, url: target, browser: 'brave' }
+        }
+      }
+
+      await shell.openExternal(target)
+      return { success: true, url: target, browser }
     } catch (err: any) {
-      return { success: false, error: err.message || String(err) }
+      return { success: false, url: urlStr, error: err.message || String(err) }
     }
   }
 
-  public async launchApp(appNameOrPath: string): Promise<{ success: boolean; error?: string }> {
+  public async launchApp(appNameOrPath: string): Promise<{ success: boolean; app: string; error?: string }> {
     try {
+      const normalized = (appNameOrPath || '').trim().toLowerCase()
+
+      if (normalized === 'settings' || normalized === 'windows-settings') {
+        exec('start ms-settings:')
+        return { success: true, app: 'settings' }
+      }
+
       const allowedWindowsApps: Record<string, string> = {
         notepad: 'notepad.exe',
         calc: 'calc.exe',
         calculator: 'calc.exe',
         explorer: 'explorer.exe',
+        'file explorer': 'explorer.exe',
+        files: 'explorer.exe',
+        folder: 'explorer.exe',
         code: 'code.cmd',
+        vscode: 'code.cmd',
+        'vs code': 'code.cmd',
         cmd: 'cmd.exe',
-        powershell: 'powershell.exe'
+        'command prompt': 'cmd.exe',
+        powershell: 'powershell.exe',
+        terminal: 'wt.exe',
+        wt: 'wt.exe',
+        'windows terminal': 'wt.exe',
+        taskmgr: 'taskmgr.exe',
+        'task manager': 'taskmgr.exe',
+        taskmanager: 'taskmgr.exe',
+        paint: 'mspaint.exe',
+        mspaint: 'mspaint.exe',
+        chrome: 'chrome.exe',
+        'google chrome': 'chrome.exe',
+        edge: 'msedge.exe',
+        msedge: 'msedge.exe',
+        'microsoft edge': 'msedge.exe',
+        firefox: 'firefox.exe',
+        brave: 'brave.exe'
       }
 
-      const normalized = appNameOrPath.trim().toLowerCase()
       if (allowedWindowsApps[normalized]) {
-        spawn(allowedWindowsApps[normalized], [], {
-          detached: true,
-          stdio: 'ignore'
-        }).unref()
-        return { success: true }
+        const bin = allowedWindowsApps[normalized]
+        if (process.platform === 'win32') {
+          exec(`start ${bin}`, (err) => {
+            if (err) {
+              spawn(bin, [], { detached: true, stdio: 'ignore' }).unref()
+            }
+          })
+          return { success: true, app: normalized }
+        } else {
+          spawn(bin, [], { detached: true, stdio: 'ignore' }).unref()
+          return { success: true, app: normalized }
+        }
       }
 
       // Check if it's opening the target directory in explorer
       if (appNameOrPath === 'project-folder' || appNameOrPath === 'explorer-workspace') {
         await shell.openPath(this.targetDirectory)
-        return { success: true }
+        return { success: true, app: 'workspace-folder' }
       }
 
       // Check if it's an existing valid path in the project
       const resolved = resolve(this.targetDirectory, appNameOrPath)
       if (existsSync(resolved)) {
         await shell.openPath(resolved)
-        return { success: true }
+        return { success: true, app: resolved }
       }
 
       return {
         success: false,
-        error: `App "${appNameOrPath}" is not on the allowed Windows tools whitelist (notepad, calc, explorer, code, powershell).`
+        app: appNameOrPath,
+        error: `App "${appNameOrPath}" is not on the allowed Windows tools whitelist (notepad, calc, explorer, code, powershell, chrome, edge, terminal, taskmgr, paint, settings).`
       }
     } catch (err: any) {
-      return { success: false, error: err.message || String(err) }
+      return { success: false, app: appNameOrPath, error: err.message || String(err) }
     }
+  }
+
+  public async executeDesktopIntent(
+    intent: DesktopActionIntent
+  ): Promise<{ success: boolean; message: string; error?: string }> {
+    if (intent.type === 'open_url' || intent.type === 'open_browser') {
+      const targetUrl = intent.url || 'https://www.google.com'
+      const res = await this.openUrl(targetUrl, intent.browser)
+      if (res.success) {
+        return {
+          success: true,
+          message: `Opened ${targetUrl}${intent.browser ? ` on ${intent.browser}` : ''}`
+        }
+      }
+      return {
+        success: false,
+        message: `Failed to open ${targetUrl}`,
+        error: res.error
+      }
+    } else if (intent.type === 'launch_app') {
+      const appName = intent.appName || 'notepad'
+      const res = await this.launchApp(appName)
+      if (res.success) {
+        return {
+          success: true,
+          message: `Launched ${appName}`
+        }
+      }
+      return {
+        success: false,
+        message: `Failed to launch ${appName}`,
+        error: res.error
+      }
+    }
+    return { success: false, message: 'Unrecognized desktop intent' }
   }
 
   public readClipboard(): string {

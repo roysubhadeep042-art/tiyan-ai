@@ -195,6 +195,7 @@ ipcMain.handle(
       const isSystemFile = desktopTools.isSystemFilePrompt(lastUserMsg)
       const isWebSearch = desktopTools.isWebSearchPrompt(lastUserMsg)
       const isWorkspace = desktopTools.isWorkspacePrompt(lastUserMsg)
+      const isDesktopAction = desktopTools.isDesktopActionPrompt(lastUserMsg)
 
       let fileContext = ''
       if (isSystemFile) {
@@ -211,9 +212,14 @@ ipcMain.handle(
         webContext = `\n\nLive Web Search: The user is asking for live or real-time information, current news, sports/cricket scores, or weather. Call the 'web_search(query)' tool with clear search terms.`
       }
 
+      let desktopActionContext = ''
+      if (isDesktopAction) {
+        desktopActionContext = `\n\nDesktop & Browser Actions: The user is requesting to launch an application, open their browser, or open a website URL. Always call the matching tool ('open_url', 'open_browser', or 'launch_app') to execute the user's command immediately on Windows.`
+      }
+
       const enhancedMessages = messages.map((m) => {
         if (m.role === 'system') {
-          return { ...m, content: m.content + memoryContext + fileContext + webContext }
+          return { ...m, content: m.content + memoryContext + fileContext + webContext + desktopActionContext }
         }
         return m
       })
@@ -221,7 +227,7 @@ ipcMain.handle(
       if (!enhancedMessages.some((m) => m.role === 'system')) {
         enhancedMessages.unshift({
           role: 'system',
-          content: `You are TIYAN, a fast, intelligent Windows 11 Jarvis-style desktop assistant. You assist with general desktop tasks, queries, voice commands, system automation, live web search, user files across Downloads, Desktop, Documents, C:, and D: drives, and coding in the workspace when requested.${memoryContext}${fileContext}${webContext}`
+          content: `You are TIYAN, a fast, intelligent Windows 11 Jarvis-style desktop assistant. You assist with general desktop tasks, queries, voice commands, system automation, live web search, user files across Downloads, Desktop, Documents, C:, and D: drives, and coding in the workspace when requested.${memoryContext}${fileContext}${webContext}${desktopActionContext}`
         })
       }
 

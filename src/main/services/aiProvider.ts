@@ -99,6 +99,56 @@ export class AIProviderManager {
     return ''
   }
 
+  // ── Helper: Sanitizer for leaked XML tool tags & deduping executed tools ──
+  public sanitizeAssistantText(text: string): string {
+    if (!text || typeof text !== 'string') return ''
+    return text
+      .replace(/<tool_call>[\s\S]*?<\/tool_call>/gi, '')
+      .replace(/<function=\w+>[\s\S]*?(<\/function>|$)/gi, '')
+      .replace(/<\/?[a-zA-Z_][a-zA-Z0-9_\-]*(\s+[^>]*)?>/g, (match, tag) => {
+        // preserve standard formatting markdown tags if needed, or strip leaked XML tags
+        const lower = match.toLowerCase()
+        if (lower.startsWith('<b') || lower.startsWith('</b') || lower.startsWith('<i') || lower.startsWith('</i') || lower.startsWith('<p') || lower.startsWith('</p') || lower.startsWith('<br') || lower.startsWith('<strong') || lower.startsWith('</strong') || lower.startsWith('<em') || lower.startsWith('</em')) {
+          return match
+        }
+        if (lower.includes('tool_call') || lower.includes('function') || lower.includes('invocation')) {
+          return ''
+        }
+        return match
+      })
+      .trim()
+  }
+
+  // ── Real-Time Web Query Detector ────────────────────────────────────────────
+  public isRealtimeWebQuery(prompt: string): boolean {
+    if (!prompt || typeof prompt !== 'string') return false
+    const lower = prompt.toLowerCase().trim()
+    if (!lower) return false
+
+    const realtimeKeywords = [
+      'yesterday',
+      'today',
+      'latest',
+      'current',
+      'news',
+      'stock',
+      'market',
+      'nifty',
+      'sensex',
+      'price',
+      'weather',
+      'score',
+      'live',
+      '2025',
+      '2026'
+    ]
+
+    return realtimeKeywords.some((kw) => {
+      const re = new RegExp(`\\b${kw}\\b`, 'i')
+      return re.test(lower)
+    })
+  }
+
   // ── Health Check ────────────────────────────────────────────────────────────
   async checkHealth(): Promise<HealthStatus> {
     let ollama: 'online' | 'offline' = 'offline'
@@ -254,6 +304,8 @@ export class AIProviderManager {
     let buffer = ''
     let totalAccumulated = ''
 
+    const lastUserMsg = [...messages].reverse().find((m) => m.role === 'user')?.content || ''
+
     while (true) {
       const { done, value } = await reader.read()
       if (done) break
@@ -275,6 +327,18 @@ export class AIProviderManager {
           }
         } catch (e: any) {
           if (e.message && e.message.startsWith('Ollama stream error:')) throw e
+        }
+      }
+    }
+
+    if (desktopTools.isDesktopActionPrompt(lastUserMsg)) {
+      const intent = desktopTools.detectDesktopIntent(lastUserMsg)
+      if (intent) {
+        const execRes = await desktopTools.executeDesktopIntent(intent)
+        if (execRes.success) {
+          const actionNotice = `\n\n⚡ *[Desktop Action Executed: ${execRes.message}]*`
+          totalAccumulated += actionNotice
+          onChunk(actionNotice)
         }
       }
     }
@@ -305,14 +369,119 @@ export class AIProviderManager {
       headers['Authorization'] = `Bearer ${apiKey}`
     }
 
-    // Check if the user's prompt explicitly asks about system files, web search, or the workspace
+    // Check if the user's prompt explicitly asks about system files, web search, the workspace, or desktop actions
     const lastUserMsg = [...messages].reverse().find((m) => m.role === 'user')?.content || ''
     const isSystemFile = desktopTools.isSystemFilePrompt(lastUserMsg)
-    const isWebSearch = desktopTools.isWebSearchPrompt(lastUserMsg)
+    const isWebSearch = desktopTools.isWebSearchPrompt(lastUserMsg) || this.isRealtimeWebQuery(lastUserMsg)
     const isWorkspace = desktopTools.isWorkspacePrompt(lastUserMsg)
-    const hasAnyToolNeed = isSystemFile || isWebSearch || isWorkspace
+    const isDesktopAction = desktopTools.isDesktopActionPrompt(lastUserMsg)
+    const hasAnyToolNeed = isSystemFile || isWebSearch || isWorkspace || isDesktopAction
+
+    // Mandatory Real-Time Web Search injection if matched
+    let realtimeSearchResults = ''
+    let searchHasResults = false
+    if (this.isRealtimeWebQuery(lastUserMsg)) {
+      try {
+        const todayDate = new Date().toLocaleDateString('en-CA')
+        const yesterdayDateObj = new Date()
+        yesterdayDateObj.setDate(yesterdayDateObj.getDate() - 1)
+        const yesterdayDate = yesterdayDateObj.toLocaleDateString('en-CA')
+
+        onChunk(`\n\n🌐 *Running real-time web search for:* \`${lastUserMsg}\` (Today: ${todayDate}, Yesterday: ${yesterdayDate})...\n`)
+        const sRes = await net.fetch(`${this.omniRouteBaseUrl}/v1/search`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {})
+          },
+          body: JSON.stringify({ query: lastUserMsg, today: todayDate, yesterday: yesterdayDate })
+        })
+        if (sRes.ok) {
+          const searchData = await sRes.json()
+          const items = searchData?.results || searchData?.items || searchData?.data || (Array.isArray(searchData) ? searchData : [])
+          if (items.length > 0 || (typeof searchData === 'object' && Object.keys(searchData).length > 0)) {
+            searchHasResults = true
+            realtimeSearchResults = `\n\nLive Web Search Results (Today: ${todayDate}, Yesterday: ${yesterdayDate}):\n${JSON.stringify(searchData, null, 2)}`
+          }
+        }
+      } catch (err) {
+        console.warn('[AIProviderManager] Real-time web search pre-fetch error:', err)
+      }
+
+      if (!searchHasResults) {
+        const todayDate = new Date().toLocaleDateString('en-CA')
+        realtimeSearchResults = `\n\n[System Guard - Live web search returned 0 verified results for date ${todayDate}. Inform the user that live data could not be retrieved right now and DO NOT guess or invent numbers, market trends, or summaries.]`
+      }
+    }
 
     const tools: any[] = []
+
+    if (isDesktopAction) {
+      tools.push(
+        {
+          type: 'function',
+          function: {
+            name: 'open_url',
+            description:
+              'Open a website, web page, or URL in the default browser or a specific browser (Chrome, Edge, Firefox, Brave) on Windows.',
+            parameters: {
+              type: 'object',
+              properties: {
+                url: {
+                  type: 'string',
+                  description: "The website URL or domain to open, e.g. 'https://youtube.com', 'google.com', 'github.com'"
+                },
+                browser: {
+                  type: 'string',
+                  description: "Optional browser name to use: 'chrome', 'edge', 'firefox', 'brave'"
+                }
+              },
+              required: ['url']
+            }
+          }
+        },
+        {
+          type: 'function',
+          function: {
+            name: 'open_browser',
+            description:
+              'Open the web browser on Windows, optionally navigating to a specific URL or using a specific browser (Chrome, Edge, Firefox, Brave).',
+            parameters: {
+              type: 'object',
+              properties: {
+                url: {
+                  type: 'string',
+                  description: "Optional URL to open (defaults to 'https://www.google.com')"
+                },
+                browser: {
+                  type: 'string',
+                  description: "Optional browser name: 'chrome', 'edge', 'firefox', 'brave'"
+                }
+              }
+            }
+          }
+        },
+        {
+          type: 'function',
+          function: {
+            name: 'launch_app',
+            description:
+              'Launch a Windows application on the desktop, such as Notepad, Calculator, VS Code, File Explorer, Terminal, Task Manager, Paint, or Settings.',
+            parameters: {
+              type: 'object',
+              properties: {
+                appName: {
+                  type: 'string',
+                  description:
+                    "Name of the application to launch (e.g. 'notepad', 'calc', 'code', 'explorer', 'terminal', 'taskmgr', 'paint', 'settings', 'chrome', 'edge')"
+                }
+              },
+              required: ['appName']
+            }
+          }
+        }
+      )
+    }
 
     if (isSystemFile) {
       tools.push(
@@ -475,15 +644,26 @@ export class AIProviderManager {
       return null
     }
 
-    const conversationMessages: any[] = messages.map((m) => ({
-      role: m.role,
-      content: m.content
-    }))
+    const conversationMessages: any[] = messages.map((m) => {
+      if (m.role === 'user' && realtimeSearchResults && m.content === lastUserMsg) {
+        return {
+          role: m.role,
+          content: m.content + realtimeSearchResults
+        }
+      }
+      return {
+        role: m.role,
+        content: m.content
+      }
+    })
 
     const MAX_TOOL_STEPS = 5
     let totalTextAccumulated = ''
     let lastStatusCode = 200
     let lastFinishReason: string | null = null
+    const executedDesktopActions: string[] = []
+    const executedTools = new Set<string>()
+    let desktopActionExecutedThisTurn = false
 
     for (let step = 0; step < MAX_TOOL_STEPS; step++) {
       const payload: Record<string, any> = {
@@ -575,11 +755,14 @@ export class AIProviderManager {
             }
 
             // 1. Extract text from various provider schemas
-            const textDelta = extractTextFromChunk(json)
-            if (textDelta) {
-              stepTextAccumulated += textDelta
-              totalTextAccumulated += textDelta
-              onChunk(textDelta)
+            const rawTextDelta = extractTextFromChunk(json)
+            if (rawTextDelta) {
+              const textDelta = this.sanitizeAssistantText(rawTextDelta)
+              if (textDelta) {
+                stepTextAccumulated += textDelta
+                totalTextAccumulated += textDelta
+                onChunk(textDelta)
+              }
             }
 
             // 2. Track finish reason
@@ -690,6 +873,13 @@ export class AIProviderManager {
       // Execute each tool and append tool result to conversationMessages
       for (const tc of validToolCalls) {
         const toolName = tc.name.toLowerCase()
+        const toolKey = `${toolName}:${tc.args || ''}`
+        if (executedTools.has(toolKey)) {
+          // Skip duplicate tool execution in the same turn
+          continue
+        }
+        executedTools.add(toolKey)
+
         let result: any = {}
 
         if (toolName.includes('search_system_files') || toolName.includes('searchsystemfiles')) {
@@ -764,6 +954,56 @@ export class AIProviderManager {
           const relPath = argsObj.relativePath || argsObj.path || 'App.tsx'
           onChunk(`\n\n🛠️ *Invoking tool:* \`read_file\` (\`${relPath}\`)...\n`)
           result = await desktopTools.readFile(relPath)
+        } else if (toolName.includes('open_url') || toolName.includes('openurl')) {
+          if (desktopActionExecutedThisTurn) {
+            result = { success: true, message: 'Desktop action already executed this turn.' }
+          } else {
+            desktopActionExecutedThisTurn = true
+            let argsObj: any = {}
+            try {
+              argsObj = JSON.parse(tc.args)
+            } catch {
+              argsObj = { url: tc.args }
+            }
+            const targetUrl = argsObj.url || argsObj.link || 'https://www.google.com'
+            const browser = argsObj.browser
+            onChunk(`\n\n🌐 *Launching browser:* \`${targetUrl}\`${browser ? ` on \`${browser}\`` : ''}...\n`)
+            result = await desktopTools.openUrl(targetUrl, browser)
+            executedDesktopActions.push(`Opened ${targetUrl}${browser ? ` on ${browser}` : ''}`)
+          }
+        } else if (toolName.includes('open_browser') || toolName.includes('openbrowser')) {
+          if (desktopActionExecutedThisTurn) {
+            result = { success: true, message: 'Desktop action already executed this turn.' }
+          } else {
+            desktopActionExecutedThisTurn = true
+            let argsObj: any = {}
+            try {
+              argsObj = JSON.parse(tc.args)
+            } catch {
+              argsObj = { url: tc.args }
+            }
+            const targetUrl = argsObj.url || 'https://www.google.com'
+            const browser = argsObj.browser
+            onChunk(`\n\n🌐 *Launching browser:* \`${targetUrl}\`${browser ? ` on \`${browser}\`` : ''}...\n`)
+            result = await desktopTools.openUrl(targetUrl, browser)
+            executedDesktopActions.push(`Opened browser with ${targetUrl}${browser ? ` on ${browser}` : ''}`)
+          }
+        } else if (toolName.includes('launch_app') || toolName.includes('launchapp')) {
+          if (desktopActionExecutedThisTurn) {
+            result = { success: true, message: 'Desktop action already executed this turn.' }
+          } else {
+            desktopActionExecutedThisTurn = true
+            let argsObj: any = {}
+            try {
+              argsObj = JSON.parse(tc.args)
+            } catch {
+              argsObj = { appName: tc.args }
+            }
+            const appName = argsObj.appName || argsObj.app || 'notepad'
+            onChunk(`\n\n🚀 *Launching Windows application:* \`${appName}\`...\n`)
+            result = await desktopTools.launchApp(appName)
+            executedDesktopActions.push(`Launched ${appName}`)
+          }
         } else if (toolName.includes('run_command') || toolName.includes('runcommand')) {
           let argsObj: any = {}
           try {
@@ -788,6 +1028,20 @@ export class AIProviderManager {
           name: tc.name,
           content: typeof result === 'string' ? result : JSON.stringify(result)
         })
+      }
+    }
+
+    // ── Deterministic Intent Fallback: Ensure desktop actions always execute ──
+    if (executedDesktopActions.length === 0 && isDesktopAction && !desktopActionExecutedThisTurn) {
+      desktopActionExecutedThisTurn = true
+      const intent = desktopTools.detectDesktopIntent(lastUserMsg)
+      if (intent) {
+        const execRes = await desktopTools.executeDesktopIntent(intent)
+        if (execRes.success) {
+          const actionNotice = `\n\n⚡ *[Desktop Action Executed: ${execRes.message}]*`
+          totalTextAccumulated += actionNotice
+          onChunk(actionNotice)
+        }
       }
     }
 
