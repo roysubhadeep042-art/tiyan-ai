@@ -111,6 +111,18 @@ export interface TiyanAPI {
       error?: string
     }>
   }
+  hud: {
+    hide: () => Promise<void>
+    focusMain: () => Promise<void>
+    captureScreen: () => Promise<{
+      success: boolean
+      dataUrl?: string
+      width?: number
+      height?: number
+      error?: string
+    }>
+    onShown: (callback: () => void) => () => void
+  }
 }
 
 declare global {

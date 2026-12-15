@@ -579,32 +579,80 @@ export default function SettingsTab({
       {/* Theme Settings */}
       <div className="bg-navy-800 border border-navy-700 rounded-2xl p-6 flex flex-col gap-6">
         <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-400">Appearance &amp; Theme</h3>
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
           {[
-            { id: 'deep-navy', name: 'Deep Navy (Default)', desc: 'Electric blue and cyan futuristic look' },
-            { id: 'carbon-dark', name: 'Carbon Dark', desc: 'Sleek neutral dark grey theme' },
-            { id: 'midnight-violet', name: 'Midnight Violet', desc: 'Deep purple and obsidian accent theme' }
-          ].map((t) => (
-            <div
-              key={t.id}
-              onClick={() => {
-                const updated = { ...settings, theme: t.id as any }
-                onUpdateSettings(updated)
-                document.documentElement.setAttribute('data-theme', t.id)
-                try {
-                  localStorage.setItem('tiyan_theme', t.id)
-                } catch {}
-              }}
-              className={`p-4 rounded-xl border cursor-pointer transition-all flex flex-col gap-2 ${
-                settings.theme === t.id
-                  ? 'bg-cyan-500/10 border-cyan-500 text-cyan-300 shadow-md'
-                  : 'bg-navy-900/60 border-navy-700 text-slate-400 hover:border-slate-600'
-              }`}
-            >
-              <div className="text-xs font-bold text-slate-200">{t.name}</div>
-              <div className="text-[11px] text-slate-500">{t.desc}</div>
-            </div>
-          ))}
+            {
+              id: 'spectrum-hud',
+              name: 'Spectrum Jarvis HUD',
+              desc: 'Magenta, Deep Blue, Emerald Green, Yellow & Orange multi-spectrum HUD',
+              swatches: ['#1d4ed8', '#00f0ff', '#d946ef', '#10b981', '#facc15', '#f97316']
+            },
+            {
+              id: 'deep-navy',
+              name: 'Deep Navy',
+              desc: 'Electric blue and cyan futuristic look',
+              swatches: ['#050d1a', '#06b6d4', '#3b82f6']
+            },
+            {
+              id: 'carbon-dark',
+              name: 'Carbon Dark',
+              desc: 'Sleek neutral dark grey theme',
+              swatches: ['#0d0d0f', '#10b981', '#52525b']
+            },
+            {
+              id: 'midnight-violet',
+              name: 'Midnight Violet',
+              desc: 'Deep purple and obsidian accent theme',
+              swatches: ['#0b0716', '#8b5cf6', '#a855f7']
+            }
+          ].map((t) => {
+            const isActive =
+              settings.theme === t.id ||
+              (t.id === 'deep-navy' && settings.theme === 'navy') ||
+              (t.id === 'carbon-dark' && settings.theme === 'dark') ||
+              (t.id === 'midnight-violet' && settings.theme === 'midnight')
+            return (
+              <div
+                key={t.id}
+                onClick={() => {
+                  const updated = { ...settings, theme: t.id as AppSettings['theme'] }
+                  onUpdateSettings(updated)
+                  document.documentElement.setAttribute('data-theme', t.id)
+                  try {
+                    localStorage.setItem('tiyan_theme', t.id)
+                  } catch {}
+                }}
+                className={`p-4 rounded-xl border cursor-pointer transition-all flex flex-col justify-between gap-3 ${
+                  isActive
+                    ? t.id === 'spectrum-hud'
+                      ? 'bg-gradient-to-br from-blue-950/60 via-fuchsia-950/30 to-cyan-950/40 border-[#00f0ff] text-cyan-200 shadow-[0_0_20px_rgba(0,240,255,0.2)]'
+                      : 'bg-cyan-500/10 border-cyan-500 text-cyan-300 shadow-md'
+                    : 'bg-navy-900/60 border-navy-700 text-slate-400 hover:border-slate-600'
+                }`}
+              >
+                <div className="flex flex-col gap-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-bold text-slate-200">{t.name}</span>
+                    {isActive && (
+                      <span className="text-[9px] font-mono uppercase px-1.5 py-0.5 rounded bg-cyan-500/20 text-[#00f0ff] border border-cyan-400/40">
+                        Active
+                      </span>
+                    )}
+                  </div>
+                  <div className="text-[11px] text-slate-400 leading-snug">{t.desc}</div>
+                </div>
+                <div className="flex items-center gap-1.5 pt-1">
+                  {t.swatches.map((hex, i) => (
+                    <span
+                      key={i}
+                      className="w-3.5 h-3.5 rounded-full border border-white/15"
+                      style={{ backgroundColor: hex, boxShadow: `0 0 6px ${hex}66` }}
+                    />
+                  ))}
+                </div>
+              </div>
+            )
+          })}
         </div>
       </div>
 

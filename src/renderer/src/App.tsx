@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react'
+import React, { useState, useEffect, useCallback } from 'react'
 import Header from './components/Header'
 import DashboardTab from './components/DashboardTab'
 import ChatTab from './components/ChatTab'
@@ -9,6 +9,8 @@ import MemoryTab from './components/MemoryTab'
 import VoiceTab from './components/VoiceTab'
 import SettingsTab from './components/SettingsTab'
 import ErrorBoundary from './components/ErrorBoundary'
+import SplashScreen from './components/SplashScreen'
+import CommandHUD from './components/CommandHUD'
 import {
   Conversation,
   MemoryItem,
@@ -16,8 +18,56 @@ import {
   AppSettings
 } from '@shared/types/dashboard'
 
+const DEFAULT_SETTINGS: AppSettings = {
+  theme: 'spectrum-hud',
+  activeProvider: 'omniroute',
+  ollamaModel: 'qwen2.5-coder:3b',
+  omniRouteModel: 'tiyan-fast',
+  primaryProvider: 'omniroute',
+  primaryModel: 'tiyan-fast',
+  fallbackProvider: 'ollama',
+  fallbackModel: 'qwen2.5-coder:3b',
+  voiceEngine: 'omniroute-stt',
+  ttsEngine: 'web-speech',
+  voiceSpeed: 1.0,
+  autoSpeak: false,
+  soundEffects: true
+}
+
+function mergeSettings(partial?: Partial<AppSettings> | null): AppSettings {
+  return {
+    ...DEFAULT_SETTINGS,
+    ...(partial || {}),
+    primaryProvider: partial?.primaryProvider ?? partial?.activeProvider ?? DEFAULT_SETTINGS.primaryProvider,
+    primaryModel: partial?.primaryModel ?? partial?.omniRouteModel ?? DEFAULT_SETTINGS.primaryModel,
+    fallbackProvider: partial?.fallbackProvider ?? DEFAULT_SETTINGS.fallbackProvider,
+    fallbackModel: partial?.fallbackModel ?? partial?.ollamaModel ?? DEFAULT_SETTINGS.fallbackModel
+  }
+}
+
 export default function App(): React.JSX.Element {
+  const [isHudRoute, setIsHudRoute] = useState<boolean>(() =>
+    typeof window !== 'undefined' && window.location.hash.startsWith('#/hud')
+  )
+  const [showSplash, setShowSplash] = useState(true)
   const [activeTab, setActiveTab] = useState('dashboard')
+
+  useEffect(() => {
+    const syncRoute = (): void => {
+      const hudActive = window.location.hash.startsWith('#/hud')
+      setIsHudRoute(hudActive)
+      document.documentElement.classList.toggle('hud-mode', hudActive)
+      document.body.classList.toggle('hud-mode', hudActive)
+    }
+    syncRoute()
+    window.addEventListener('hashchange', syncRoute)
+    return () => window.removeEventListener('hashchange', syncRoute)
+  }, [])
+
+  const handleSplashFinished = useCallback((): void => {
+    setShowSplash(false)
+    setActiveTab((prev) => prev || 'dashboard')
+  }, [])
   const [pendingAutoTrigger, setPendingAutoTrigger] = useState<{
     prompt: string
     fromVoice: boolean
@@ -33,6 +83,7 @@ export default function App(): React.JSX.Element {
   })
 
   useEffect(() => {
+    if (isHudRoute) return
     const fetchTelemetry = async (): Promise<void> => {
       try {
         const data = await window.tiyan.system.getTelemetry()
@@ -56,20 +107,33 @@ export default function App(): React.JSX.Element {
     fetchTelemetry()
     const interval = setInterval(fetchTelemetry, 6000)
     return () => clearInterval(interval)
-  }, [])
+  }, [isHudRoute])
 
-  // Settings state
-  const [settings, setSettings] = useState<AppSettings>({
-    theme: 'navy',
-    activeProvider: 'omniroute',
-    ollamaModel: 'qwen2.5-coder:3b',
-    omniRouteModel: 'tiyan-fast',
-    voiceEngine: 'omniroute-stt',
-    ttsEngine: 'web-speech',
-    voiceSpeed: 1.0,
-    autoSpeak: false,
-    soundEffects: true
+  // Settings state (merged safely with defaults so older persisted configs never lack fields)
+  const [settings, setSettings] = useState<AppSettings>(() => {
+    try {
+      const savedTheme = localStorage.getItem('tiyan_theme')
+      const initialTheme = savedTheme || DEFAULT_SETTINGS.theme
+      document.documentElement.setAttribute('data-theme', initialTheme)
+      const raw = localStorage.getItem('tiyan_settings')
+      if (raw) {
+        return mergeSettings(JSON.parse(raw) as Partial<AppSettings>)
+      }
+    } catch {
+      // ignore corrupted localStorage and fall back to defaults
+    }
+    return DEFAULT_SETTINGS
   })
+
+  const handleUpdateSettings = (next: AppSettings): void => {
+    const merged = mergeSettings(next)
+    setSettings(merged)
+    try {
+      localStorage.setItem('tiyan_settings', JSON.stringify(merged))
+    } catch {
+      // ignore storage quota errors
+    }
+  }
 
   // Conversations loaded from SQLite memory service
   const [conversations, setConversations] = useState<Conversation[]>([])
@@ -79,6 +143,7 @@ export default function App(): React.JSX.Element {
   const [memories, setMemories] = useState<MemoryItem[]>([])
 
   useEffect(() => {
+    if (isHudRoute) return
     const loadPersistedData = async (): Promise<void> => {
       try {
         const dbConvs = await window.tiyan.memory.getConversations()
@@ -112,7 +177,7 @@ export default function App(): React.JSX.Element {
           // Extract saved API key if present
           const savedKey = dbMems.find((m: MemoryItem) => m.key === 'omniroute_api_key')
           if (savedKey && savedKey.value) {
-            setSettings((prev) => ({ ...prev, omniRouteApiKey: savedKey.value }))
+            setSettings((prev) => mergeSettings({ ...prev, omniRouteApiKey: savedKey.value }))
             window.tiyan.ai.setOmniRouteKey(savedKey.value)
           }
         } else {
@@ -148,14 +213,14 @@ export default function App(): React.JSX.Element {
         // Also fetch active key from main process (.env)
         const envKey = await window.tiyan.ai.getOmniRouteKey()
         if (envKey) {
-          setSettings((prev) => ({ ...prev, omniRouteApiKey: envKey }))
+          setSettings((prev) => mergeSettings({ ...prev, omniRouteApiKey: envKey }))
         }
       } catch (err) {
         console.error('[App] Load persisted data error:', err)
       }
     }
     loadPersistedData()
-  }, [])
+  }, [isHudRoute])
 
   const currentConversation =
     conversations.find((c) => c.id === currentConversationId) ||
@@ -239,9 +304,18 @@ export default function App(): React.JSX.Element {
     setMemories(memories.filter((m) => m.id !== id))
   }
 
+  if (isHudRoute) {
+    return (
+      <ErrorBoundary fallbackTitle="TIYAN Command HUD Error">
+        <CommandHUD />
+      </ErrorBoundary>
+    )
+  }
+
   return (
     <ErrorBoundary fallbackTitle="TIYAN Application Error">
-      <div className="flex flex-col h-full bg-navy-900 overflow-hidden">
+      {showSplash && <SplashScreen onFinished={handleSplashFinished} />}
+      <div className="flex flex-col h-full w-full bg-navy-900 overflow-hidden">
         <Header
           activeTab={activeTab}
           setActiveTab={setActiveTab}
@@ -249,7 +323,7 @@ export default function App(): React.JSX.Element {
           omniRouteStatus={telemetry?.omniRouteStatus ?? 'offline'}
         />
 
-        <div className="flex-1 flex overflow-hidden">
+        <div className="flex-1 flex min-h-0 w-full overflow-hidden">
           <ErrorBoundary fallbackTitle="View Encountered an Error">
             {activeTab === 'dashboard' && (
               <DashboardTab
@@ -264,7 +338,7 @@ export default function App(): React.JSX.Element {
                 currentConversation={currentConversation}
                 onUpdateConversation={handleUpdateConversation}
                 settings={settings}
-                onUpdateSettings={setSettings}
+                onUpdateSettings={handleUpdateSettings}
                 autoTrigger={pendingAutoTrigger}
                 onClearAutoTrigger={() => setPendingAutoTrigger(null)}
               />
@@ -282,7 +356,7 @@ export default function App(): React.JSX.Element {
               />
             )}
             {activeTab === 'models' && (
-              <ModelsTab settings={settings} onUpdateSettings={setSettings} />
+              <ModelsTab settings={settings} onUpdateSettings={handleUpdateSettings} />
             )}
             {activeTab === 'status' && <StatusTab telemetry={telemetry} />}
             {activeTab === 'memory' && (
@@ -293,10 +367,10 @@ export default function App(): React.JSX.Element {
               />
             )}
             {activeTab === 'voice' && (
-              <VoiceTab settings={settings} onUpdateSettings={setSettings} />
+              <VoiceTab settings={settings} onUpdateSettings={handleUpdateSettings} />
             )}
             {activeTab === 'settings' && (
-              <SettingsTab settings={settings} onUpdateSettings={setSettings} />
+              <SettingsTab settings={settings} onUpdateSettings={handleUpdateSettings} />
             )}
           </ErrorBoundary>
         </div>

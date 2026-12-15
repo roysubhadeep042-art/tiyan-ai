@@ -127,6 +127,24 @@ const tiyanAPI: TiyanAPI = {
       ipcRenderer.invoke('system:search-files', query, folder),
     readSystemFile: (filePath: string) =>
       ipcRenderer.invoke('system:read-file', filePath)
+  },
+  hud: {
+    hide: (): Promise<void> => ipcRenderer.invoke('hud:hide'),
+    focusMain: (): Promise<void> => ipcRenderer.invoke('hud:focus-main'),
+    captureScreen: (): Promise<{
+      success: boolean
+      dataUrl?: string
+      width?: number
+      height?: number
+      error?: string
+    }> => ipcRenderer.invoke('hud:capture-screen'),
+    onShown: (callback: () => void) => {
+      const subscription = (): void => callback()
+      ipcRenderer.on('hud:shown', subscription)
+      return () => {
+        ipcRenderer.removeListener('hud:shown', subscription)
+      }
+    }
   }
 }
 

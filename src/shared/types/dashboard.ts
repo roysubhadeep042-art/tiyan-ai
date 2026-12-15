@@ -32,7 +32,7 @@ export interface SystemTelemetry {
 }
 
 export interface AppSettings {
-  theme: 'dark' | 'navy' | 'midnight'
+  theme: 'dark' | 'navy' | 'midnight' | 'deep-navy' | 'carbon-dark' | 'midnight-violet' | 'spectrum-hud'
   activeProvider: 'ollama' | 'omniroute' | 'anthropic' | 'openai' | 'gemini'
   ollamaModel: string
   omniRouteModel: string

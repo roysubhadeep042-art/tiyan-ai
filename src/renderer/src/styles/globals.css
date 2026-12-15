@@ -51,6 +51,22 @@
   --scrollbar-thumb-hover: #52319c !important;
 }
 
+:root[data-theme="spectrum-hud"] {
+  --bg-app: #040811 !important;
+  --bg-card: #08101e !important;
+  --bg-card-hover: #0d172a !important;
+  --bg-input: #040811 !important;
+  --border-subtle: rgba(0, 240, 255, 0.25) !important;
+  --border-active: #00f0ff !important;
+  --accent-primary: #00f0ff !important;
+  --accent-secondary: #d946ef !important;
+  --accent-glow: rgba(0, 240, 255, 0.28) !important;
+  --text-primary: #f8fafc !important;
+  --text-secondary: #94a3b8 !important;
+  --scrollbar-thumb: #1d4ed8 !important;
+  --scrollbar-thumb-hover: #d946ef !important;
+}
+
 /* ── Force direct background and surface color overrides on theme selectors ── */
 html[data-theme="carbon-dark"], body[data-theme="carbon-dark"],
 html[data-theme="carbon-dark"] .bg-navy-900, body[data-theme="carbon-dark"] .bg-navy-900 {
@@ -74,6 +90,17 @@ html[data-theme="midnight-violet"] .border-navy-700, body[data-theme="midnight-v
   border-color: #2a1b4e !important;
 }
 
+html[data-theme="spectrum-hud"], body[data-theme="spectrum-hud"],
+html[data-theme="spectrum-hud"] .bg-navy-900, body[data-theme="spectrum-hud"] .bg-navy-900 {
+  background-color: #040811 !important;
+}
+html[data-theme="spectrum-hud"] .bg-navy-800, body[data-theme="spectrum-hud"] .bg-navy-800 {
+  background-color: #08101e !important;
+}
+html[data-theme="spectrum-hud"] .border-navy-700, body[data-theme="spectrum-hud"] .border-navy-700 {
+  border-color: rgba(0, 240, 255, 0.25) !important;
+}
+
 /* ── Base reset & Theme variables mapping ── */
 *, *::before, *::after {
   box-sizing: border-box;
@@ -85,6 +112,11 @@ html, body, #root {
   height: 100%;
   width: 100%;
   overflow: hidden;
+}
+
+html.hud-mode, body.hud-mode, body.hud-mode #root {
+  background: transparent !important;
+  background-color: transparent !important;
 }
 
 body {

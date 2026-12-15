@@ -50,8 +50,11 @@ export default function ChatTab({
   const [cmdRunning, setCmdRunning] = useState(false)
   const [cmdOutput, setCmdOutput] = useState<CommandResult | null>(null)
 
+  const streamProvider: 'ollama' | 'omniroute' =
+    settings.activeProvider === 'ollama' ? 'ollama' : 'omniroute'
+
   const activeModel =
-    settings.activeProvider === 'ollama' ? settings.ollamaModel : settings.omniRouteModel
+    streamProvider === 'ollama' ? settings.ollamaModel : settings.omniRouteModel
 
   // Load workspace path and files on mount or toggle
   useEffect(() => {
@@ -174,7 +177,12 @@ export default function ChatTab({
   // ── Provider & Model Switcher ─────────────────────────────────────────────
   const handleProviderSwitch = (provider: 'ollama' | 'omniroute'): void => {
     const newModel = provider === 'ollama' ? settings.ollamaModel : settings.omniRouteModel
-    onUpdateSettings({ ...settings, activeProvider: provider })
+    onUpdateSettings({
+      ...settings,
+      activeProvider: provider,
+      primaryProvider: provider,
+      primaryModel: newModel
+    })
     onUpdateConversation({
       ...currentConversation,
       model: newModel,
@@ -183,10 +191,18 @@ export default function ChatTab({
   }
 
   const handleModelChange = (model: string): void => {
-    if (settings.activeProvider === 'ollama') {
-      onUpdateSettings({ ...settings, ollamaModel: model })
+    if (streamProvider === 'ollama') {
+      onUpdateSettings({
+        ...settings,
+        ollamaModel: model,
+        primaryModel: settings.primaryProvider === 'ollama' ? model : settings.primaryModel
+      })
     } else {
-      onUpdateSettings({ ...settings, omniRouteModel: model })
+      onUpdateSettings({
+        ...settings,
+        omniRouteModel: model,
+        primaryModel: settings.primaryProvider !== 'ollama' ? model : settings.primaryModel
+      })
     }
     onUpdateConversation({
       ...currentConversation,
@@ -322,8 +338,12 @@ export default function ChatTab({
           spokenMessageIds.current.add(assistantMsgId)
           const rate = settings.voiceSpeed ?? 1.0
 
-          if ('speechSynthesis' in window) {
-            window.speechSynthesis.cancel()
+          const speechSynth =
+            typeof window !== 'undefined'
+              ? (window as { speechSynthesis?: SpeechSynthesis }).speechSynthesis
+              : undefined
+          if (speechSynth) {
+            speechSynth.cancel()
             const utterance = new SpeechSynthesisUtterance(guaranteedContent)
             utterance.rate = rate
             utterance.onerror = () => {
@@ -331,7 +351,7 @@ export default function ChatTab({
                 window.tiyan.voice.speak(guaranteedContent, rate).catch(() => {})
               }
             }
-            window.speechSynthesis.speak(utterance)
+            speechSynth.speak(utterance)
           } else if (window.tiyan?.voice?.speak) {
             window.tiyan.voice.speak(guaranteedContent, rate).catch(() => {})
           }
@@ -346,7 +366,7 @@ export default function ChatTab({
 
     try {
       const res = await window.tiyan.ai.chatStream(
-        settings.activeProvider,
+        streamProvider,
         activeModel,
         apiMessages
       )
@@ -507,7 +527,7 @@ export default function ChatTab({
             onChange={(e) => handleModelChange(e.target.value)}
             className="bg-navy-900 border border-navy-700 rounded-lg px-2.5 py-1 text-[11px] font-mono text-cyan-300 focus:outline-none focus:border-cyan-500"
           >
-            {settings.activeProvider === 'omniroute' ? (
+            {streamProvider !== 'ollama' ? (
               <>
                 <option value="tiyan-fast">tiyan-fast</option>
                 <option value="tiyan-coding">tiyan-coding</option>

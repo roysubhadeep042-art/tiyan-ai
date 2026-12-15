@@ -56,7 +56,7 @@ export default function Header({
             </svg>
           </div>
           <span className="text-xs font-semibold tracking-widest text-slate-300 uppercase">
-            TIYAN AI <span className="text-cyan-400 font-normal ml-1">v0.1.0</span>
+            TIYAN AI <span className="text-cyan-400 font-normal ml-1">V3.2.0</span>
           </span>
         </div>
 

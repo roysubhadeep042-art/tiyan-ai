@@ -28,8 +28,12 @@ export default function VoiceTab({
     setIsPlayingTest(true)
     handleStopSpeaking()
     try {
-      if ('speechSynthesis' in window) {
-        window.speechSynthesis.cancel()
+      const speechSynth =
+        typeof window !== 'undefined'
+          ? (window as { speechSynthesis?: SpeechSynthesis }).speechSynthesis
+          : undefined
+      if (speechSynth) {
+        speechSynth.cancel()
         const utterance = new SpeechSynthesisUtterance(testText)
         utterance.rate = voiceSpeed
         utterance.onstart = () => setIsPlayingTest(true)
@@ -41,7 +45,7 @@ export default function VoiceTab({
             setIsPlayingTest(false)
           }
         }
-        window.speechSynthesis.speak(utterance)
+        speechSynth.speak(utterance)
       } else if (window.tiyan?.voice?.speak) {
         await window.tiyan.voice.speak(testText, voiceSpeed)
         setIsPlayingTest(false)

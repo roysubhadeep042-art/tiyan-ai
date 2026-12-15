@@ -1,4 +1,13 @@
-import { app, BrowserWindow, shell, ipcMain } from 'electron'
+import {
+  app,
+  BrowserWindow,
+  shell,
+  ipcMain,
+  globalShortcut,
+  screen,
+  desktopCapturer,
+  clipboard
+} from 'electron'
 import { join } from 'path'
 import { existsSync, readFileSync } from 'fs'
 import { aiProviderManager } from './services/aiProvider'
@@ -52,6 +61,98 @@ function loadEnv(): void {
 loadEnv()
 
 let mainWindow: BrowserWindow | null = null
+let hudWindow: BrowserWindow | null = null
+
+function positionHudOnActiveDisplay(win: BrowserWindow): void {
+  const hudWidth = 760
+  const hudHeight = 340
+  const cursorPoint = screen.getCursorScreenPoint()
+  const display = screen.getDisplayNearestPoint(cursorPoint)
+  const { x, y, width, height } = display.workArea
+  const posX = Math.round(x + (width - hudWidth) / 2)
+  const posY = Math.round(y + (height - hudHeight) / 2)
+  win.setBounds({ x: posX, y: posY, width: hudWidth, height: hudHeight })
+}
+
+function createHudWindow(): BrowserWindow {
+  hudWindow = new BrowserWindow({
+    width: 760,
+    height: 340,
+    frame: false,
+    transparent: true,
+    backgroundColor: '#00000000',
+    resizable: false,
+    skipTaskbar: true,
+    alwaysOnTop: true,
+    hasShadow: false,
+    show: false,
+    webPreferences: {
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: false,
+      preload: join(__dirname, '../preload/index.js'),
+      disableBlinkFeatures: 'Auxclick'
+    }
+  })
+
+  hudWindow.setAlwaysOnTop(true, 'floating')
+
+  hudWindow.webContents.setWindowOpenHandler(({ url }) => {
+    shell.openExternal(url)
+    return { action: 'deny' }
+  })
+
+  hudWindow.webContents.on('before-input-event', (event, input) => {
+    if (input.type === 'keyDown' && input.key === 'Escape') {
+      event.preventDefault()
+      hudWindow?.hide()
+    }
+  })
+
+  hudWindow.on('blur', () => {
+    if (hudWindow && !hudWindow.isDestroyed() && hudWindow.isVisible()) {
+      hudWindow.hide()
+    }
+  })
+
+  hudWindow.on('closed', () => {
+    hudWindow = null
+  })
+
+  const isDev = process.env.NODE_ENV === 'development' || !app.isPackaged
+  if (isDev && process.env['ELECTRON_RENDERER_URL']) {
+    const baseUrl = process.env['ELECTRON_RENDERER_URL'].replace(/\/$/, '')
+    hudWindow.loadURL(`${baseUrl}/#/hud`)
+  } else {
+    hudWindow.loadFile(join(__dirname, '../renderer/index.html'), { hash: 'hud' })
+  }
+
+  return hudWindow
+}
+
+function toggleHudWindow(): void {
+  if (!hudWindow || hudWindow.isDestroyed()) {
+    const win = createHudWindow()
+    win.once('ready-to-show', () => {
+      if (!win.isDestroyed()) {
+        positionHudOnActiveDisplay(win)
+        win.show()
+        win.focus()
+        win.webContents.send('hud:shown')
+      }
+    })
+    return
+  }
+
+  if (hudWindow.isVisible()) {
+    hudWindow.hide()
+  } else {
+    positionHudOnActiveDisplay(hudWindow)
+    hudWindow.show()
+    hudWindow.focus()
+    hudWindow.webContents.send('hud:shown')
+  }
+}
 
 function createWindow(): void {
   mainWindow = new BrowserWindow({
@@ -75,6 +176,14 @@ function createWindow(): void {
     mainWindow?.show()
   })
 
+  mainWindow.on('closed', () => {
+    mainWindow = null
+    if (hudWindow && !hudWindow.isDestroyed()) {
+      hudWindow.destroy()
+      hudWindow = null
+    }
+  })
+
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
     shell.openExternal(url)
     return { action: 'deny' }
@@ -90,10 +199,23 @@ function createWindow(): void {
 
 app.whenReady().then(() => {
   createWindow()
+  createHudWindow()
+
+  const registeredAltSpace = globalShortcut.register('Alt+Space', toggleHudWindow)
+  if (!registeredAltSpace) {
+    const registeredFallback = globalShortcut.register('CommandOrControl+Shift+Space', toggleHudWindow)
+    if (!registeredFallback) {
+      console.warn('[Main] Failed to register both Alt+Space and CommandOrControl+Shift+Space global shortcuts')
+    }
+  }
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow()
   })
+})
+
+app.on('will-quit', () => {
+  globalShortcut.unregisterAll()
 })
 
 app.on('window-all-closed', () => {
@@ -362,4 +484,55 @@ ipcMain.handle('system:search-files', async (_, query: string, folder?: string) 
 
 ipcMain.handle('system:read-file', async (_, filePath: string) => {
   return await desktopTools.readSystemFile(filePath)
+})
+
+// ─── IPC Handlers: Floating Command HUD ─────────────────────────────────────
+ipcMain.handle('hud:hide', () => {
+  if (hudWindow && !hudWindow.isDestroyed()) {
+    hudWindow.hide()
+  }
+})
+
+ipcMain.handle('hud:focus-main', () => {
+  if (hudWindow && !hudWindow.isDestroyed() && hudWindow.isVisible()) {
+    hudWindow.hide()
+  }
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    createWindow()
+    return
+  }
+  if (mainWindow.isMinimized()) {
+    mainWindow.restore()
+  }
+  mainWindow.show()
+  mainWindow.focus()
+})
+
+ipcMain.handle('hud:capture-screen', async () => {
+  try {
+    const cursorPoint = screen.getCursorScreenPoint()
+    const activeDisplay = screen.getDisplayNearestPoint(cursorPoint)
+    const sources = await desktopCapturer.getSources({
+      types: ['screen'],
+      thumbnailSize: { width: 1280, height: 720 }
+    })
+
+    const matchedSource =
+      sources.find((s) => s.display_id === String(activeDisplay.id)) || sources[0]
+
+    if (!matchedSource) {
+      return { success: false, error: 'No display source available for capture.' }
+    }
+
+    clipboard.writeImage(matchedSource.thumbnail)
+    const size = matchedSource.thumbnail.getSize()
+    return {
+      success: true,
+      dataUrl: matchedSource.thumbnail.toDataURL(),
+      width: size.width,
+      height: size.height
+    }
+  } catch (err: any) {
+    return { success: false, error: err?.message || String(err) }
+  }
 })
