@@ -16,7 +16,11 @@ export interface LicenseRecord {
 
 export class LicenseService {
   private secretKey = 'tiyan-ai-desktop-license-secret-2026'
-  public static readonly DODO_PRODUCT_ID = 'pdt_0NsdQshlK53MIZsmJfFNL'
+  public static readonly DODO_PRODUCT_ID = 'pdt_0NsdQshlK53MIzmJfFNL'
+  private static readonly ALLOWED_PRODUCT_IDS = new Set([
+    'pdt_0NsdQshlK53MIzmJfFNL',
+    'pdt_0NsdQshlK53MIZsmJfFNL'
+  ])
 
   private computeSignature(key: string, email: string, instanceId: string): string {
     return createHmac('sha256', this.secretKey).update(`${key}:${email}:${instanceId}`).digest('hex')
@@ -57,8 +61,8 @@ export class LicenseService {
         const email = data.customer?.email || data.email || 'user@tiyan.ai'
         const status = data.status || 'active'
 
-        // Validate product ID matches expected DODO_PRODUCT_ID (unless in testMode or flexible)
-        if (!testMode && returnedProductId && returnedProductId !== LicenseService.DODO_PRODUCT_ID) {
+        // Validate product ID matches expected DODO_PRODUCT_ID (unless in testMode)
+        if (!testMode && returnedProductId && !LicenseService.ALLOWED_PRODUCT_IDS.has(returnedProductId)) {
           return {
             success: false,
             error: `Product ID mismatch. Expected ${LicenseService.DODO_PRODUCT_ID}, got ${returnedProductId}.`

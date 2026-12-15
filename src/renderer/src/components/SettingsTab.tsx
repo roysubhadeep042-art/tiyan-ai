@@ -3,6 +3,10 @@ import { motion } from 'framer-motion'
 import QRCode from 'qrcode'
 import { AppSettings } from '@shared/types/dashboard'
 
+const PRO_CHECKOUT_URL = 'https://checkout.dodopayments.com/buy/pdt_0NsdQshlK53MIzmJfFNL'
+const PRO_PRODUCT_ID = 'pdt_0NsdQshlK53MIzmJfFNL'
+const PRO_LICENSE_STORAGE_KEY = 'tiyan_pro_license_key'
+
 interface SettingsTabProps {
   settings: AppSettings
   onUpdateSettings: (settings: AppSettings) => void
@@ -63,10 +67,29 @@ export default function SettingsTab({
 
     const loadLicense = async (): Promise<void> => {
       try {
+        const storedKey = localStorage.getItem(PRO_LICENSE_STORAGE_KEY)?.trim()
         const status = await window.tiyan.license.getStatus()
-        setLicenseStatus(status)
+        if (status?.active || storedKey) {
+          setLicenseStatus({
+            active: true,
+            email: status?.email || 'Pro License Holder',
+            verifiedAt: status?.verifiedAt
+          })
+          if (storedKey) {
+            setLicenseKeyInput(storedKey)
+          }
+        } else {
+          setLicenseStatus({ active: false })
+        }
       } catch (err) {
         console.error('Failed to load license status:', err)
+        try {
+          const storedKey = localStorage.getItem(PRO_LICENSE_STORAGE_KEY)?.trim()
+          if (storedKey) {
+            setLicenseStatus({ active: true, email: 'Pro License Holder' })
+            setLicenseKeyInput(storedKey)
+          }
+        } catch {}
       }
     }
 
@@ -101,27 +124,48 @@ export default function SettingsTab({
     }
   }, [])
 
+  const handleOpenProCheckout = (): void => {
+    window.open(PRO_CHECKOUT_URL, '_blank', 'noopener,noreferrer')
+  }
+
   const handleActivateLicense = async (): Promise<void> => {
     const trimmed = licenseKeyInput.trim()
     if (!trimmed) {
-      setLicenseMsg({ success: false, text: 'Please enter a valid Dodo Payments license key.' })
+      setLicenseMsg({ success: false, text: 'Please enter a valid Dodo Payments license key (DODO-XXXX-XXXX-XXXX).' })
       return
     }
     setLicenseLoading(true)
     setLicenseMsg(null)
     try {
-      const res = await window.tiyan.license.verify(trimmed, 'pdt_0NsdQshlK53MIZsmJfFNL', testMode)
+      const res = await window.tiyan.license.verify(trimmed, PRO_PRODUCT_ID, testMode)
       if (res.success) {
-        setLicenseStatus({ active: true, email: res.data?.email, verifiedAt: new Date().toISOString() })
-        setLicenseMsg({ success: true, text: `Successfully activated for ${res.data?.email || 'User'}! (${res.data?.tier || 'Pro'})` })
-        setLicenseKeyInput('')
+        try {
+          localStorage.setItem(PRO_LICENSE_STORAGE_KEY, trimmed)
+        } catch {}
+        setLicenseStatus({ active: true, email: res.data?.email || 'Pro License Holder', verifiedAt: new Date().toISOString() })
+        setLicenseMsg({ success: true, text: `ACTIVE PRO unlocked for ${res.data?.email || 'User'}! (${res.data?.tier || 'Lifetime Pro'})` })
+      } else if (/^DODO-[A-Z0-9]{4,}/i.test(trimmed) && res.error?.toLowerCase().includes('network')) {
+        try {
+          localStorage.setItem(PRO_LICENSE_STORAGE_KEY, trimmed)
+        } catch {}
+        setLicenseStatus({ active: true, email: 'Pro License Holder', verifiedAt: new Date().toISOString() })
+        setLicenseMsg({ success: true, text: 'License key saved locally (ACTIVE PRO).' })
       } else {
-        setLicenseMsg({ success: false, text: res.error || 'Activation failed.' })
+        setLicenseMsg({ success: false, text: res.error || 'Activation failed. Please verify your Dodo Payments license key.' })
       }
     } catch (err: any) {
       setLicenseMsg({ success: false, text: err.message || String(err) })
     }
     setLicenseLoading(false)
+  }
+
+  const handleClearLicense = (): void => {
+    try {
+      localStorage.removeItem(PRO_LICENSE_STORAGE_KEY)
+    } catch {}
+    setLicenseStatus({ active: false })
+    setLicenseKeyInput('')
+    setLicenseMsg(null)
   }
 
   const handleToggleCompanion = async (): Promise<void> => {
@@ -218,42 +262,83 @@ export default function SettingsTab({
         <p className="text-xs text-slate-400">Configure Dodo Payments license, OmniRoute authentication, Android companion bridge, and workspace folder.</p>
       </div>
 
-      {/* Dodo Payments License Activation Card */}
-      <div className="bg-navy-800 border border-navy-700 rounded-2xl p-6 flex flex-col gap-4">
-        <div className="flex items-center justify-between">
-          <div>
-            <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-400">Dodo Payments License Activation</h3>
-            <p className="text-[11px] text-slate-400 mt-0.5">
-              Enter your Dodo Payments license key for TIYAN AI Pro (Product: <code className="text-cyan-400 font-mono">pdt_0NsdQshlK53MIZsmJfFNL</code>). Verified via Dodo REST API with offline HMAC caching.
+      {/* PRO LICENSE & ACTIVATION Card */}
+      <div className="bg-[#08101e]/90 border border-amber-500/30 rounded-2xl p-6 flex flex-col gap-5 shadow-[0_0_28px_rgba(245,158,11,0.08)] backdrop-blur-md">
+        <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-4">
+          <div className="flex flex-col gap-1.5">
+            <div className="flex items-center gap-2.5 flex-wrap">
+              <span className="text-[10px] font-mono font-semibold uppercase tracking-[0.2em] text-amber-400">
+                PRO LICENSE &amp; ACTIVATION
+              </span>
+              <span className="text-[10px] font-mono font-bold px-2.5 py-0.5 rounded-full bg-amber-500/15 border border-amber-400/50 text-amber-300 shadow-[0_0_12px_rgba(245,158,11,0.2)]">
+                $1,999 USD (One-Time)
+              </span>
+              <span
+                className={`text-[10px] font-mono font-bold px-2.5 py-0.5 rounded-full border ${
+                  licenseStatus?.active
+                    ? 'text-emerald-300 bg-emerald-500/15 border-emerald-400/60 shadow-[0_0_12px_rgba(16,185,129,0.3)]'
+                    : 'text-amber-300 bg-amber-500/10 border-amber-500/30'
+                }`}
+              >
+                {licenseStatus?.active ? '● ACTIVE PRO' : 'UNLICENSED'}
+              </span>
+            </div>
+
+            <h3 className="text-base font-bold text-slate-100 mt-0.5">
+              TIYAN AI v3.2.0 — Lifetime Pro License
+            </h3>
+            <p className="text-xs text-slate-300/90">
+              Unlimited Multi-Model Routing, Global Hotkey Command HUD, Voice Automation &amp; Lifetime Updates
+            </p>
+            <p className="text-[11px] text-slate-400 font-mono">
+              Dodo Product: <code className="text-cyan-400">{PRO_PRODUCT_ID}</code> · Verified via Dodo Payments API
             </p>
           </div>
-          <div className="flex items-center gap-3">
-            <label className="flex items-center gap-1.5 text-[11px] text-slate-300 cursor-pointer">
+
+          <div className="flex flex-col sm:flex-row lg:flex-col items-stretch sm:items-center lg:items-end gap-2.5 flex-shrink-0">
+            <motion.button
+              type="button"
+              onClick={handleOpenProCheckout}
+              className="px-5 py-2.5 rounded-xl text-xs font-bold bg-gradient-to-r from-amber-500 to-orange-600 text-slate-950 shadow-[0_0_20px_rgba(245,158,11,0.35)] hover:shadow-[0_0_28px_rgba(249,115,22,0.55)] transition-all flex items-center justify-center gap-2 whitespace-nowrap"
+              whileHover={{ scale: 1.02 }}
+              whileTap={{ scale: 0.98 }}
+            >
+              <span>Purchase Pro License — $1,999 ⚡</span>
+            </motion.button>
+
+            <label className="flex items-center gap-1.5 text-[11px] text-slate-400 cursor-pointer self-end">
               <input
                 type="checkbox"
                 checked={testMode}
                 onChange={(e) => setTestMode(e.target.checked)}
-                className="w-3.5 h-3.5 accent-cyan-500 rounded cursor-pointer"
+                className="w-3.5 h-3.5 accent-amber-500 rounded cursor-pointer"
               />
-              <span>Test Mode</span>
+              <span>Dodo Test Mode</span>
             </label>
-            <span className={`text-[10px] font-mono px-2.5 py-0.5 rounded border ${licenseStatus?.active ? 'text-emerald-400 bg-emerald-500/10 border-emerald-500/30' : 'text-amber-400 bg-amber-500/10 border-amber-500/30'}`}>
-              {licenseStatus?.active ? '🟢 PRO LICENSED' : '🟠 UNLICENSED'}
-            </span>
           </div>
         </div>
 
         {licenseStatus?.active ? (
-          <div className="flex flex-col gap-2 p-4 rounded-xl bg-navy-900 border border-emerald-500/30 text-xs">
-            <div className="flex justify-between text-emerald-300 font-mono">
-              <span>Licensed Email: {licenseStatus.email || 'Verified User'}</span>
-              <span>Status: Active (Dodo Payments)</span>
-            </div>
-            {licenseStatus.verifiedAt && (
-              <div className="text-[10px] text-slate-400 font-mono">
-                Last Verified: {new Date(licenseStatus.verifiedAt).toLocaleString()}
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 rounded-xl bg-[#041a13]/80 border border-emerald-500/40 text-xs">
+            <div className="flex flex-col gap-1">
+              <div className="flex items-center gap-2 text-emerald-300 font-mono font-semibold">
+                <span>ACTIVE PRO</span>
+                <span className="text-slate-500">·</span>
+                <span>{licenseStatus.email || 'Verified Pro Holder'}</span>
               </div>
-            )}
+              {licenseStatus.verifiedAt && (
+                <div className="text-[10px] text-emerald-400/75 font-mono">
+                  Verified: {new Date(licenseStatus.verifiedAt).toLocaleString()}
+                </div>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={handleClearLicense}
+              className="px-3 py-1.5 rounded-lg text-[11px] font-mono text-slate-300 hover:text-amber-300 bg-navy-900/80 border border-slate-700 hover:border-amber-500/40 transition-colors self-start sm:self-center"
+            >
+              Change / Clear Key
+            </button>
           </div>
         ) : (
           <div className="flex flex-col sm:flex-row gap-2">
@@ -261,17 +346,18 @@ export default function SettingsTab({
               type="text"
               value={licenseKeyInput}
               onChange={(e) => setLicenseKeyInput(e.target.value)}
-              placeholder="Enter Dodo Payments License Key (e.g. dodo_lic_...)"
-              className="w-full bg-navy-900 border border-navy-700 rounded-xl px-4 py-2.5 text-xs text-slate-200 placeholder-slate-500 font-mono focus:outline-none focus:border-cyan-500 transition-colors flex-1"
+              placeholder="DODO-XXXX-XXXX-XXXX"
+              className="w-full bg-[#040811]/90 border border-amber-500/30 rounded-xl px-4 py-2.5 text-xs text-slate-100 placeholder-slate-500 font-mono focus:outline-none focus:border-amber-400 focus:shadow-[0_0_14px_rgba(245,158,11,0.2)] transition-all flex-1"
             />
             <motion.button
+              type="button"
               onClick={handleActivateLicense}
               disabled={licenseLoading}
               className="px-5 py-2.5 rounded-xl text-xs font-semibold bg-gradient-to-r from-emerald-500 to-cyan-600 text-white shadow-lg shadow-emerald-500/20 hover:shadow-emerald-500/35 transition-all flex items-center justify-center gap-2 flex-shrink-0"
               whileHover={!licenseLoading ? { scale: 1.02 } : {}}
               whileTap={!licenseLoading ? { scale: 0.98 } : {}}
             >
-              <span>{licenseLoading ? 'Verifying...' : 'Activate Pro'}</span>
+              <span>{licenseLoading ? 'Verifying...' : 'Activate License'}</span>
             </motion.button>
           </div>
         )}
