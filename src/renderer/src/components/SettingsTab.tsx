@@ -745,7 +745,7 @@ export default function SettingsTab({
       {/* Audio & Feedback */}
       <div className="bg-navy-800 border border-navy-700 rounded-2xl p-6 flex flex-col gap-6">
         <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-400">Audio &amp; Feedback</h3>
-        <div className="flex flex-col gap-4">
+        <div className="flex flex-col gap-5">
           <div className="flex items-center justify-between">
             <div>
               <div className="text-xs font-medium text-slate-200">UI Sound Effects</div>
@@ -757,6 +757,96 @@ export default function SettingsTab({
               onChange={(e) => onUpdateSettings({ ...settings, soundEffects: e.target.checked })}
               className="w-4 h-4 accent-cyan-500 rounded cursor-pointer"
             />
+          </div>
+
+          <div className="pt-4 border-t border-navy-700/70 flex flex-col gap-4">
+            <div className="flex items-center justify-between">
+              <div>
+                <div className="text-xs font-medium text-slate-200">Hands-Free Clap Wake</div>
+                <div className="text-[10px] text-slate-500">
+                  Wake TIYAN Command HUD &amp; voice STT with a clap (keeps mic warm for instant capture)
+                </div>
+              </div>
+              <input
+                type="checkbox"
+                checked={settings.clapWakeEnabled ?? true}
+                onChange={(e) => {
+                  const updated = { ...settings, clapWakeEnabled: e.target.checked }
+                  onUpdateSettings(updated)
+                  try {
+                    localStorage.setItem(
+                      'tiyan_clap_wake_settings',
+                      JSON.stringify({
+                        clapWakeEnabled: updated.clapWakeEnabled ?? true,
+                        clapWakeMode: updated.clapWakeMode ?? 'double',
+                        clapSensitivity: updated.clapSensitivity ?? 0.65
+                      })
+                    )
+                  } catch {}
+                }}
+                className="w-4 h-4 accent-cyan-500 rounded cursor-pointer"
+              />
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div className="flex items-center justify-between bg-navy-900/70 border border-navy-700 rounded-xl px-3.5 py-2.5">
+                <span className="text-xs text-slate-300">Clap Mode</span>
+                <select
+                  value={settings.clapWakeMode ?? 'double'}
+                  onChange={(e) => {
+                    const mode = (e.target.value === 'single' ? 'single' : 'double') as 'single' | 'double'
+                    const updated = { ...settings, clapWakeMode: mode }
+                    onUpdateSettings(updated)
+                    try {
+                      localStorage.setItem(
+                        'tiyan_clap_wake_settings',
+                        JSON.stringify({
+                          clapWakeEnabled: updated.clapWakeEnabled ?? true,
+                          clapWakeMode: updated.clapWakeMode ?? 'double',
+                          clapSensitivity: updated.clapSensitivity ?? 0.65
+                        })
+                      )
+                    } catch {}
+                  }}
+                  className="bg-navy-800 border border-navy-600 rounded-lg px-2.5 py-1 text-xs text-cyan-300 font-mono focus:outline-none focus:border-cyan-500"
+                >
+                  <option value="double">Double Clap (150–650ms)</option>
+                  <option value="single">Single Clap</option>
+                </select>
+              </div>
+
+              <div className="flex flex-col gap-1.5 bg-navy-900/70 border border-navy-700 rounded-xl px-3.5 py-2">
+                <div className="flex justify-between text-[11px]">
+                  <span className="text-slate-300">Clap Sensitivity</span>
+                  <span className="text-cyan-400 font-mono">
+                    {Math.round((settings.clapSensitivity ?? 0.65) * 100)}%
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min="0.1"
+                  max="1.0"
+                  step="0.05"
+                  value={settings.clapSensitivity ?? 0.65}
+                  onChange={(e) => {
+                    const val = parseFloat(e.target.value) || 0.65
+                    const updated = { ...settings, clapSensitivity: val }
+                    onUpdateSettings(updated)
+                    try {
+                      localStorage.setItem(
+                        'tiyan_clap_wake_settings',
+                        JSON.stringify({
+                          clapWakeEnabled: updated.clapWakeEnabled ?? true,
+                          clapWakeMode: updated.clapWakeMode ?? 'double',
+                          clapSensitivity: updated.clapSensitivity ?? 0.65
+                        })
+                      )
+                    } catch {}
+                  }}
+                  className="accent-cyan-400 cursor-pointer"
+                />
+              </div>
+            </div>
           </div>
         </div>
       </div>

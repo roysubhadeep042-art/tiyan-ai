@@ -7,6 +7,7 @@ import {
   WorkspaceFile,
   CommandResult
 } from '@shared/types/dashboard'
+import { notifyTtsStart, notifyTtsEnd } from '../utils/audioRecorder'
 
 interface ChatTabProps {
   currentConversation: Conversation
@@ -99,12 +100,17 @@ export default function ChatTab({
   }
 
   const handleStopSpeaking = (): void => {
-    if ('speechSynthesis' in window) {
-      window.speechSynthesis.cancel()
+    const speechSynth =
+      typeof window !== 'undefined'
+        ? (window as { speechSynthesis?: SpeechSynthesis }).speechSynthesis
+        : undefined
+    if (speechSynth) {
+      speechSynth.cancel()
     }
     if (window.tiyan?.voice?.stop) {
       window.tiyan.voice.stop().catch(() => {})
     }
+    notifyTtsEnd()
   }
 
   const handleReadFile = async (relativePath: string): Promise<void> => {
@@ -346,14 +352,27 @@ export default function ChatTab({
             speechSynth.cancel()
             const utterance = new SpeechSynthesisUtterance(guaranteedContent)
             utterance.rate = rate
+            utterance.onstart = () => notifyTtsStart()
+            utterance.onend = () => notifyTtsEnd()
             utterance.onerror = () => {
               if (window.tiyan?.voice?.speak) {
-                window.tiyan.voice.speak(guaranteedContent, rate).catch(() => {})
+                notifyTtsStart()
+                window.tiyan.voice
+                  .speak(guaranteedContent, rate)
+                  .finally(() => notifyTtsEnd())
+                  .catch(() => {})
+              } else {
+                notifyTtsEnd()
               }
             }
+            notifyTtsStart()
             speechSynth.speak(utterance)
           } else if (window.tiyan?.voice?.speak) {
-            window.tiyan.voice.speak(guaranteedContent, rate).catch(() => {})
+            notifyTtsStart()
+            window.tiyan.voice
+              .speak(guaranteedContent, rate)
+              .finally(() => notifyTtsEnd())
+              .catch(() => {})
           }
         }
       }

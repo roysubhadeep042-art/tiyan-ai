@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react'
+import React, { useState, useEffect, useCallback, useRef } from 'react'
 import Header from './components/Header'
 import DashboardTab from './components/DashboardTab'
 import ChatTab from './components/ChatTab'
@@ -11,6 +11,8 @@ import SettingsTab from './components/SettingsTab'
 import ErrorBoundary from './components/ErrorBoundary'
 import SplashScreen from './components/SplashScreen'
 import CommandHUD from './components/CommandHUD'
+import { useClapWake } from './hooks/useClapWake'
+import { playActivationChime, startVoiceRecording } from './utils/audioRecorder'
 import {
   Conversation,
   MemoryItem,
@@ -31,7 +33,10 @@ const DEFAULT_SETTINGS: AppSettings = {
   ttsEngine: 'web-speech',
   voiceSpeed: 1.0,
   autoSpeak: false,
-  soundEffects: true
+  soundEffects: true,
+  clapWakeEnabled: true,
+  clapWakeMode: 'double',
+  clapSensitivity: 0.65
 }
 
 function mergeSettings(partial?: Partial<AppSettings> | null): AppSettings {
@@ -41,7 +46,10 @@ function mergeSettings(partial?: Partial<AppSettings> | null): AppSettings {
     primaryProvider: partial?.primaryProvider ?? partial?.activeProvider ?? DEFAULT_SETTINGS.primaryProvider,
     primaryModel: partial?.primaryModel ?? partial?.omniRouteModel ?? DEFAULT_SETTINGS.primaryModel,
     fallbackProvider: partial?.fallbackProvider ?? DEFAULT_SETTINGS.fallbackProvider,
-    fallbackModel: partial?.fallbackModel ?? partial?.ollamaModel ?? DEFAULT_SETTINGS.fallbackModel
+    fallbackModel: partial?.fallbackModel ?? partial?.ollamaModel ?? DEFAULT_SETTINGS.fallbackModel,
+    clapWakeEnabled: partial?.clapWakeEnabled ?? DEFAULT_SETTINGS.clapWakeEnabled,
+    clapWakeMode: partial?.clapWakeMode ?? DEFAULT_SETTINGS.clapWakeMode,
+    clapSensitivity: partial?.clapSensitivity ?? DEFAULT_SETTINGS.clapSensitivity
   }
 }
 
@@ -116,8 +124,11 @@ export default function App(): React.JSX.Element {
       const initialTheme = savedTheme || DEFAULT_SETTINGS.theme
       document.documentElement.setAttribute('data-theme', initialTheme)
       const raw = localStorage.getItem('tiyan_settings')
-      if (raw) {
-        return mergeSettings(JSON.parse(raw) as Partial<AppSettings>)
+      const clapRaw = localStorage.getItem('tiyan_clap_wake_settings')
+      const parsedSettings = raw ? (JSON.parse(raw) as Partial<AppSettings>) : {}
+      const parsedClap = clapRaw ? (JSON.parse(clapRaw) as Partial<AppSettings>) : {}
+      if (raw || clapRaw) {
+        return mergeSettings({ ...parsedSettings, ...parsedClap })
       }
     } catch {
       // ignore corrupted localStorage and fall back to defaults
@@ -130,10 +141,100 @@ export default function App(): React.JSX.Element {
     setSettings(merged)
     try {
       localStorage.setItem('tiyan_settings', JSON.stringify(merged))
+      localStorage.setItem(
+        'tiyan_clap_wake_settings',
+        JSON.stringify({
+          clapWakeEnabled: merged.clapWakeEnabled ?? true,
+          clapWakeMode: merged.clapWakeMode ?? 'double',
+          clapSensitivity: merged.clapSensitivity ?? 0.65
+        })
+      )
     } catch {
       // ignore storage quota errors
     }
   }
+
+  // Hands-free Double-Clap Wake Activation (main window only)
+  const [isClapCapturing, setIsClapCapturing] = useState(false)
+  const clapCapturingRef = useRef(false)
+
+  const handleClapWake = useCallback(async (): Promise<void> => {
+    if (isHudRoute || clapCapturingRef.current) return
+    clapCapturingRef.current = true
+    setIsClapCapturing(true)
+
+    try {
+      await playActivationChime()
+      await window.tiyan.hud.show()
+      await window.tiyan.hud.syncVoiceState({
+        voiceActive: true,
+        statusNotice: '🎙️ Clap Wake Activated — Listening (auto-stops on 1.4s silence)...'
+      })
+
+      const recorder = await startVoiceRecording({
+        silenceThreshold: 14,
+        silenceTimeoutMs: 1400,
+        onSpeechDetected: () => {
+          void window.tiyan.hud.syncVoiceState({
+            voiceActive: true,
+            statusNotice: '🎙️ Voice detected — listening...'
+          })
+        }
+      })
+
+      const recording = await recorder.resultPromise
+      if (!recording?.blob || recording.blob.size < 100) {
+        await window.tiyan.hud.syncVoiceState({
+          voiceActive: false,
+          statusNotice: 'ℹ️ No speech detected after clap wake.'
+        })
+        return
+      }
+
+      await window.tiyan.hud.syncVoiceState({
+        voiceActive: false,
+        statusNotice: '⚡ Transcribing via OmniRoute STT...'
+      })
+
+      const buffer = await recording.blob.arrayBuffer()
+      const res = await window.tiyan.voice.transcribe(buffer, recording.blob.type)
+      if (res?.success && res.text) {
+        await window.tiyan.hud.syncVoiceState({
+          voiceActive: false,
+          statusNotice: `Heard: "${res.text}"`,
+          submitPrompt: res.text
+        })
+      } else {
+        await window.tiyan.hud.syncVoiceState({
+          voiceActive: false,
+          statusNotice:
+            res?.error || 'Voice captured! Connect Groq or local Whisper in OmniRoute STT.'
+        })
+      }
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err)
+      await window.tiyan.hud
+        .syncVoiceState({
+          voiceActive: false,
+          statusNotice: `Microphone notice: ${msg}`
+        })
+        .catch(() => {})
+    } finally {
+      clapCapturingRef.current = false
+      setIsClapCapturing(false)
+    }
+  }, [isHudRoute])
+
+  const clapStatus = useClapWake({
+    enabled: !isHudRoute && Boolean(settings.clapWakeEnabled ?? true),
+    requireDoubleClap: (settings.clapWakeMode ?? 'double') === 'double',
+    sensitivity: settings.clapSensitivity ?? 0.65,
+    cooldownMs: 1500,
+    paused: isClapCapturing,
+    onWake: () => {
+      void handleClapWake()
+    }
+  })
 
   // Conversations loaded from SQLite memory service
   const [conversations, setConversations] = useState<Conversation[]>([])
@@ -367,7 +468,11 @@ export default function App(): React.JSX.Element {
               />
             )}
             {activeTab === 'voice' && (
-              <VoiceTab settings={settings} onUpdateSettings={handleUpdateSettings} />
+              <VoiceTab
+                settings={settings}
+                onUpdateSettings={handleUpdateSettings}
+                clapStatus={clapStatus}
+              />
             )}
             {activeTab === 'settings' && (
               <SettingsTab settings={settings} onUpdateSettings={handleUpdateSettings} />

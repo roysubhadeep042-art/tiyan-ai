@@ -112,6 +112,7 @@ export interface TiyanAPI {
     }>
   }
   hud: {
+    show: () => Promise<void>
     hide: () => Promise<void>
     focusMain: () => Promise<void>
     captureScreen: () => Promise<{
@@ -122,6 +123,20 @@ export interface TiyanAPI {
       error?: string
     }>
     onShown: (callback: () => void) => () => void
+    syncVoiceState: (payload: {
+      voiceActive?: boolean
+      statusNotice?: string | null
+      transcript?: string
+      submitPrompt?: string
+    }) => Promise<void>
+    onVoiceSync: (
+      callback: (payload: {
+        voiceActive?: boolean
+        statusNotice?: string | null
+        transcript?: string
+        submitPrompt?: string
+      }) => void
+    ) => () => void
   }
 }
 

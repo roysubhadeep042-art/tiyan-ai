@@ -129,6 +129,7 @@ const tiyanAPI: TiyanAPI = {
       ipcRenderer.invoke('system:read-file', filePath)
   },
   hud: {
+    show: (): Promise<void> => ipcRenderer.invoke('hud:show'),
     hide: (): Promise<void> => ipcRenderer.invoke('hud:hide'),
     focusMain: (): Promise<void> => ipcRenderer.invoke('hud:focus-main'),
     captureScreen: (): Promise<{
@@ -143,6 +144,34 @@ const tiyanAPI: TiyanAPI = {
       ipcRenderer.on('hud:shown', subscription)
       return () => {
         ipcRenderer.removeListener('hud:shown', subscription)
+      }
+    },
+    syncVoiceState: (payload: {
+      voiceActive?: boolean
+      statusNotice?: string | null
+      transcript?: string
+      submitPrompt?: string
+    }): Promise<void> => ipcRenderer.invoke('hud:voice-sync', payload),
+    onVoiceSync: (
+      callback: (payload: {
+        voiceActive?: boolean
+        statusNotice?: string | null
+        transcript?: string
+        submitPrompt?: string
+      }) => void
+    ) => {
+      const subscription = (
+        _event: any,
+        payload: {
+          voiceActive?: boolean
+          statusNotice?: string | null
+          transcript?: string
+          submitPrompt?: string
+        }
+      ): void => callback(payload)
+      ipcRenderer.on('hud:voice-sync-event', subscription)
+      return () => {
+        ipcRenderer.removeListener('hud:voice-sync-event', subscription)
       }
     }
   }

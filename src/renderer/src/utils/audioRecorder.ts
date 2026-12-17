@@ -17,8 +17,151 @@ export interface VoiceRecorderController {
   resultPromise: Promise<AudioRecordingResult>
 }
 
+export interface WarmAudioSession {
+  stream: MediaStream
+  audioContext: AudioContext
+}
+
+// ── Single Warm AudioContext & MediaStream Singleton ──────────────────────────
+let warmStream: MediaStream | null = null
+let warmAudioContext: AudioContext | null = null
+let warmSessionPromise: Promise<WarmAudioSession> | null = null
+let warmRefCount = 0
+
+function isStreamLive(stream: MediaStream | null): stream is MediaStream {
+  return Boolean(stream && stream.getAudioTracks().some((t) => t.readyState === 'live'))
+}
+
+function getAudioContextConstructor(): typeof AudioContext {
+  return window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext
+}
+
+/**
+ * Acquire (or reuse) the single warm AudioContext & MediaStream.
+ * Keeping these warm eliminates the 300-600ms microphone startup lag.
+ */
+export async function acquireWarmAudioSession(): Promise<WarmAudioSession> {
+  warmRefCount += 1
+
+  if (isStreamLive(warmStream) && warmAudioContext && warmAudioContext.state !== 'closed') {
+    if (warmAudioContext.state === 'suspended') {
+      await warmAudioContext.resume().catch(() => {})
+    }
+    return { stream: warmStream, audioContext: warmAudioContext }
+  }
+
+  if (warmSessionPromise) {
+    return warmSessionPromise
+  }
+
+  warmSessionPromise = (async () => {
+    try {
+      if (!isStreamLive(warmStream)) {
+        warmStream = await navigator.mediaDevices.getUserMedia({
+          audio: {
+            echoCancellation: true,
+            noiseSuppression: true,
+            autoGainControl: true
+          }
+        })
+      }
+
+      if (!warmAudioContext || warmAudioContext.state === 'closed') {
+        const AudioContextClass = getAudioContextConstructor()
+        warmAudioContext = new AudioContextClass()
+      }
+
+      if (warmAudioContext.state === 'suspended') {
+        await warmAudioContext.resume().catch(() => {})
+      }
+
+      return { stream: warmStream, audioContext: warmAudioContext }
+    } finally {
+      warmSessionPromise = null
+    }
+  })()
+
+  try {
+    return await warmSessionPromise
+  } catch (err) {
+    warmRefCount = Math.max(0, warmRefCount - 1)
+    throw err
+  }
+}
+
+/**
+ * Decrement warm reference count and release hardware only when no consumer holds a warm lease.
+ */
+export function releaseWarmAudioSession(): void {
+  warmRefCount = Math.max(0, warmRefCount - 1)
+  if (warmRefCount === 0) {
+    if (warmStream) {
+      warmStream.getTracks().forEach((track) => track.stop())
+      warmStream = null
+    }
+    if (warmAudioContext && warmAudioContext.state !== 'closed') {
+      warmAudioContext.close().catch(() => {})
+      warmAudioContext = null
+    }
+  }
+}
+
+/**
+ * Subtle futuristic two-tone activation chime played on wake trigger.
+ */
+export async function playActivationChime(): Promise<void> {
+  try {
+    let ctx = warmAudioContext
+    let createdTemp = false
+    if (!ctx || ctx.state === 'closed') {
+      const AudioContextClass = getAudioContextConstructor()
+      ctx = new AudioContextClass()
+      createdTemp = true
+    }
+    if (ctx.state === 'suspended') {
+      await ctx.resume().catch(() => {})
+    }
+
+    const now = ctx.currentTime
+    const masterGain = ctx.createGain()
+    masterGain.gain.setValueAtTime(0.001, now)
+    masterGain.gain.exponentialRampToValueAtTime(0.075, now + 0.015)
+    masterGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.22)
+    masterGain.connect(ctx.destination)
+
+    const osc1 = ctx.createOscillator()
+    osc1.type = 'sine'
+    osc1.frequency.setValueAtTime(740, now)
+    osc1.frequency.exponentialRampToValueAtTime(1108.73, now + 0.09)
+    osc1.connect(masterGain)
+    osc1.start(now)
+    osc1.stop(now + 0.23)
+
+    if (createdTemp) {
+      setTimeout(() => {
+        ctx?.close().catch(() => {})
+      }, 300)
+    }
+  } catch {
+    // non-fatal chime error
+  }
+}
+
+export function notifyTtsStart(): void {
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('tiyan:tts-start'))
+  }
+}
+
+export function notifyTtsEnd(): void {
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('tiyan:tts-end'))
+  }
+}
+
 /**
  * Continuous microphone recorder with Web Audio API silence detection (VAD).
+ * Reuses the warm AudioContext & MediaStream when available for instant 0ms capture startup.
  * Automatically stops recording after 1.4 seconds of silence following detected speech.
  * Enforces Jarvis barge-in by immediately cancelling active speech synthesis.
  */
@@ -34,23 +177,43 @@ export async function startVoiceRecording(
   } = options
 
   // ── Jarvis Barge-In Interruption ──────────────────────────────────────────
-  if ('speechSynthesis' in window) {
-    window.speechSynthesis.cancel()
+  const speechSynth =
+    typeof window !== 'undefined'
+      ? (window as { speechSynthesis?: SpeechSynthesis }).speechSynthesis
+      : undefined
+  if (speechSynth) {
+    speechSynth.cancel()
   }
   if (window.tiyan?.voice?.stop) {
     window.tiyan.voice.stop().catch(() => {})
   }
+  notifyTtsEnd()
 
-  const stream = await navigator.mediaDevices.getUserMedia({
-    audio: {
-      echoCancellation: true,
-      noiseSuppression: true,
-      autoGainControl: true
+  // Reuse warm stream/context if already active; otherwise acquire transiently
+  const usingWarmLease =
+    warmRefCount > 0 && isStreamLive(warmStream) && warmAudioContext && warmAudioContext.state !== 'closed'
+
+  let stream: MediaStream
+  let audioContext: AudioContext
+
+  if (usingWarmLease && warmStream && warmAudioContext) {
+    stream = warmStream
+    audioContext = warmAudioContext
+    if (audioContext.state === 'suspended') {
+      await audioContext.resume().catch(() => {})
     }
-  })
+  } else {
+    stream = await navigator.mediaDevices.getUserMedia({
+      audio: {
+        echoCancellation: true,
+        noiseSuppression: true,
+        autoGainControl: true
+      }
+    })
+    const AudioContextClass = getAudioContextConstructor()
+    audioContext = new AudioContextClass()
+  }
 
-  const AudioContextClass = window.AudioContext || (window as any).webkitAudioContext
-  const audioContext = new AudioContextClass()
   const sourceNode = audioContext.createMediaStreamSource(stream)
   const analyserNode = audioContext.createAnalyser()
   analyserNode.fftSize = 512
@@ -79,11 +242,11 @@ export async function startVoiceRecording(
   let speechDetected = false
   let lastSpeechTimestamp = Date.now()
   let animationFrameId: number | null = null
-  let maxTimerId: any = null
+  let maxTimerId: ReturnType<typeof setTimeout> | null = null
   const startTime = Date.now()
 
   let resolveResult!: (res: AudioRecordingResult) => void
-  let rejectResult!: (err: any) => void
+  let rejectResult!: (err: unknown) => void
   const resultPromise = new Promise<AudioRecordingResult>((resolve, reject) => {
     resolveResult = resolve
     rejectResult = reject
@@ -102,11 +265,15 @@ export async function startVoiceRecording(
     try {
       sourceNode.disconnect()
       analyserNode.disconnect()
-      audioContext.close().catch(() => {})
+      if (!usingWarmLease) {
+        audioContext.close().catch(() => {})
+      }
     } catch {
       // ignore
     }
-    stream.getTracks().forEach((track) => track.stop())
+    if (!usingWarmLease) {
+      stream.getTracks().forEach((track) => track.stop())
+    }
   }
 
   const stop = async (): Promise<AudioRecordingResult> => {
@@ -170,7 +337,9 @@ export async function startVoiceRecording(
     } else if (speechDetected) {
       if (Date.now() - lastSpeechTimestamp > silenceTimeoutMs) {
         // Automatically stop recording when silence is detected
-        stop().then((res) => resolveResult(res)).catch((err) => rejectResult(err))
+        stop()
+          .then((res) => resolveResult(res))
+          .catch((err) => rejectResult(err))
         return
       }
     }
@@ -183,7 +352,9 @@ export async function startVoiceRecording(
 
   maxTimerId = setTimeout(() => {
     if (isRecording) {
-      stop().then((res) => resolveResult(res)).catch((err) => rejectResult(err))
+      stop()
+        .then((res) => resolveResult(res))
+        .catch((err) => rejectResult(err))
     }
   }, maxDurationMs)
 

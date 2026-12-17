@@ -50,6 +50,9 @@ export interface AppSettings {
   voiceSpeed: number
   autoSpeak: boolean
   soundEffects: boolean
+  clapWakeEnabled?: boolean
+  clapWakeMode?: 'double' | 'single'
+  clapSensitivity?: number
 }
 
 export interface WorkspaceFile {

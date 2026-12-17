@@ -1,6 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react'
 import { motion } from 'framer-motion'
-import tiyanAvatar from '../assets/tiyan-avatar.png'
+import JarvisOrb3D, { JarvisOrbState } from './JarvisOrb3D'
 import { SystemTelemetry, AppSettings } from '@shared/types/dashboard'
 import { startVoiceRecording, VoiceRecorderController } from '../utils/audioRecorder'
 
@@ -125,8 +125,6 @@ function buildSparklinePoints(values: number[], width: number, height: number): 
     .join(' ')
 }
 
-const RADIAL_TICKS = Array.from({ length: 48 }, (_, i) => i * 7.5)
-
 export default function DashboardTab({
   telemetry,
   settings,
@@ -134,6 +132,8 @@ export default function DashboardTab({
   onQuickChat
 }: DashboardTabProps): React.JSX.Element {
   const [voiceActive, setVoiceActive] = useState(false)
+  const [isProcessingSpeech, setIsProcessingSpeech] = useState(false)
+  const [audioLevel, setAudioLevel] = useState(0)
   const [quickInput, setQuickInput] = useState('')
   const [speechStatus, setSpeechStatus] = useState<string | null>(null)
   const [isSpeaking, setIsSpeaking] = useState(false)
@@ -154,6 +154,17 @@ export default function DashboardTab({
   useEffect(() => {
     waveStateRef.current.active = voiceActive || isSpeaking
   }, [voiceActive, isSpeaking])
+
+  useEffect(() => {
+    const onTtsStart = (): void => setIsSpeaking(true)
+    const onTtsEnd = (): void => setIsSpeaking(false)
+    window.addEventListener('tiyan:tts-start', onTtsStart)
+    window.addEventListener('tiyan:tts-end', onTtsEnd)
+    return () => {
+      window.removeEventListener('tiyan:tts-start', onTtsStart)
+      window.removeEventListener('tiyan:tts-end', onTtsEnd)
+    }
+  }, [])
 
   useEffect(() => {
     setCpuHistory((prev) => [...prev.slice(-11), cpuUsage])
@@ -278,19 +289,21 @@ export default function DashboardTab({
         silenceThreshold: 14,
         silenceTimeoutMs: 1400,
         onSpeechDetected: () => setSpeechStatus('🎙️ Voice detected... listening (stops on silence)'),
-        onVolumeChange: () => {}
+        onVolumeChange: (vol) => setAudioLevel(Math.min(1, vol / 45))
       })
       activeRecorderRef.current = recorder
 
       const recording = await recorder.resultPromise
       activeRecorderRef.current = null
       setVoiceActive(false)
+      setAudioLevel(0)
 
       if (!recording?.blob || recording.blob.size < 100) {
         setSpeechStatus('ℹ️ No audio captured. Try speaking closer to your mic.')
         return
       }
 
+      setIsProcessingSpeech(true)
       setSpeechStatus('⚡ Transcribing audio via OmniRoute...')
       let transcriptionSucceeded = false
 
@@ -305,6 +318,8 @@ export default function DashboardTab({
         }
       } catch (err) {
         console.warn('[Transcription error]:', err)
+      } finally {
+        setIsProcessingSpeech(false)
       }
 
       if (!transcriptionSucceeded) {
@@ -315,6 +330,8 @@ export default function DashboardTab({
     } catch (err: any) {
       activeRecorderRef.current = null
       setVoiceActive(false)
+      setIsProcessingSpeech(false)
+      setAudioLevel(0)
       if (err?.message?.includes('cancelled')) {
         setSpeechStatus(null)
       } else {
@@ -700,205 +717,26 @@ export default function DashboardTab({
               <span>Settings</span>
             </motion.button>
 
-            {/* Central 280px Diameter Multi-Spectrum Segmented Radial Core */}
-            <div
+            {/* Central 3D Interactive Spectrum Jarvis Orb (280px) */}
+            <JarvisOrb3D
+              state={
+                (voiceActive
+                  ? 'listening'
+                  : isProcessingSpeech
+                    ? 'processing'
+                    : isSpeaking
+                      ? 'speaking'
+                      : 'idle') as JarvisOrbState
+              }
+              audioLevel={audioLevel}
+              size={280}
               onClick={handlePushToTalk}
-              title={voiceActive ? 'Click to stop listening' : 'Click core to speak to TIYAN'}
-              className="relative w-[280px] h-[280px] flex items-center justify-center cursor-pointer group"
-            >
-              {/* Static outer curved arc brackets + Magenta & Amber directional triangles */}
-              <svg viewBox="0 0 280 280" className="absolute inset-0 w-full h-full pointer-events-none" fill="none">
-                <defs>
-                  <linearGradient id="core-bracket-left" x1="0%" y1="0%" x2="0%" y2="100%">
-                    <stop offset="0%" stopColor="#1d4ed8" />
-                    <stop offset="50%" stopColor="#00f0ff" />
-                    <stop offset="100%" stopColor="#d946ef" />
-                  </linearGradient>
-                  <linearGradient id="core-bracket-right" x1="0%" y1="0%" x2="0%" y2="100%">
-                    <stop offset="0%" stopColor="#d946ef" />
-                    <stop offset="50%" stopColor="#00f0ff" />
-                    <stop offset="100%" stopColor="#f97316" />
-                  </linearGradient>
-                </defs>
-                {/* Outer left/right curved arc brackets */}
-                <path
-                  d="M 52 54 A 126 126 0 0 0 52 226"
-                  stroke="url(#core-bracket-left)"
-                  strokeWidth="1.6"
-                  strokeLinecap="round"
-                  opacity="0.7"
-                />
-                <path
-                  d="M 228 54 A 126 126 0 0 1 228 226"
-                  stroke="url(#core-bracket-right)"
-                  strokeWidth="1.6"
-                  strokeLinecap="round"
-                  opacity="0.7"
-                />
-                {/* Directional Magenta & Amber Yellow triangle indicators */}
-                <polygon
-                  points="7,140 19,134 19,146"
-                  fill="#ec4899"
-                  opacity={voiceActive ? '1' : '0.85'}
-                  style={{ filter: 'drop-shadow(0 0 6px #ec4899)' }}
-                />
-                <polygon
-                  points="273,140 261,134 261,146"
-                  fill="#facc15"
-                  opacity={voiceActive ? '1' : '0.85'}
-                  style={{ filter: 'drop-shadow(0 0 6px #facc15)' }}
-                />
-              </svg>
-
-              {/* Outer segmented tick ring: Deep Blue (#1d4ed8) -> Electric Cyan (#00f0ff) + Magenta cardinal nodes */}
-              <svg
-                viewBox="0 0 260 260"
-                className="absolute w-[256px] h-[256px] pointer-events-none animate-spin [animation-duration:28s]"
-                fill="none"
-              >
-                <defs>
-                  <linearGradient id="outer-tick-grad" x1="0%" y1="0%" x2="100%" y2="100%">
-                    <stop offset="0%" stopColor="#1d4ed8" />
-                    <stop offset="50%" stopColor="#00f0ff" />
-                    <stop offset="100%" stopColor="#1d4ed8" />
-                  </linearGradient>
-                </defs>
-                {RADIAL_TICKS.map((deg) => {
-                  const isMajor = deg % 30 === 0
-                  const rad = (deg * Math.PI) / 180
-                  const rOuter = 124
-                  const rInner = isMajor ? 113 : 118
-                  const x1 = 130 + rInner * Math.cos(rad)
-                  const y1 = 130 + rInner * Math.sin(rad)
-                  const x2 = 130 + rOuter * Math.cos(rad)
-                  const y2 = 130 + rOuter * Math.sin(rad)
-                  return (
-                    <line
-                      key={deg}
-                      x1={x1}
-                      y1={y1}
-                      x2={x2}
-                      y2={y2}
-                      stroke="url(#outer-tick-grad)"
-                      strokeWidth={isMajor ? '1.8' : '1.0'}
-                      opacity={voiceActive ? '0.95' : isMajor ? '0.85' : '0.5'}
-                    />
-                  )
-                })}
-                <circle
-                  cx="130"
-                  cy="130"
-                  r="107"
-                  stroke="url(#outer-tick-grad)"
-                  strokeWidth="1.4"
-                  strokeDasharray="34 16 12 18"
-                  opacity={voiceActive ? '0.95' : '0.7'}
-                />
-                {/* Magenta accent nodes at the 4 cardinal points */}
-                {[
-                  { cx: 130, cy: 6 },
-                  { cx: 254, cy: 130 },
-                  { cx: 130, cy: 254 },
-                  { cx: 6, cy: 130 }
-                ].map((pt, idx) => (
-                  <circle
-                    key={idx}
-                    cx={pt.cx}
-                    cy={pt.cy}
-                    r="3.2"
-                    fill="#e879f9"
-                    stroke="#d946ef"
-                    strokeWidth="1"
-                    style={{ filter: 'drop-shadow(0 0 6px #d946ef)' }}
-                  />
-                ))}
-              </svg>
-
-              {/* Counter-rotating inner dashed arc: Magenta (#ec4899) & Amber Yellow (#facc15) */}
-              <motion.div
-                className="absolute w-[196px] h-[196px] pointer-events-none"
-                animate={{
-                  rotate: -360,
-                  opacity: voiceActive || isSpeaking ? [0.75, 1, 0.75] : 0.85
-                }}
-                transition={{
-                  rotate: { duration: voiceActive ? 9 : 22, repeat: Infinity, ease: 'linear' },
-                  opacity: { duration: 1.3, repeat: Infinity, ease: 'easeInOut' }
-                }}
-              >
-                <svg viewBox="0 0 196 196" className="w-full h-full" fill="none">
-                  <defs>
-                    <linearGradient id="inner-magenta-amber" x1="0%" y1="0%" x2="100%" y2="100%">
-                      <stop offset="0%" stopColor="#ec4899" />
-                      <stop offset="50%" stopColor="#facc15" />
-                      <stop offset="100%" stopColor="#ec4899" />
-                    </linearGradient>
-                  </defs>
-                  <circle
-                    cx="98"
-                    cy="98"
-                    r="94"
-                    stroke="url(#inner-magenta-amber)"
-                    strokeWidth="1.6"
-                    strokeDasharray="24 14 8 14"
-                    style={{
-                      filter:
-                        voiceActive || isSpeaking
-                          ? 'drop-shadow(0 0 6px rgba(236,72,153,0.7))'
-                          : 'drop-shadow(0 0 3px rgba(250,204,21,0.35))'
-                    }}
-                  />
-                  <circle
-                    cx="98"
-                    cy="98"
-                    r="86"
-                    stroke="#facc15"
-                    strokeWidth="0.8"
-                    strokeDasharray="4 10"
-                    opacity="0.55"
-                  />
-                </svg>
-              </motion.div>
-
-              {/* 150px Multi-Spectrum Glowing Frame + TIYAN Avatar */}
-              <motion.div
-                className="relative w-[150px] h-[150px] rounded-full p-[3px] flex items-center justify-center"
-                style={{
-                  background: voiceActive
-                    ? 'linear-gradient(135deg, #f97316 0%, #ec4899 50%, #facc15 100%)'
-                    : 'linear-gradient(135deg, #1d4ed8 0%, #00f0ff 45%, #d946ef 100%)'
-                }}
-                animate={
-                  voiceActive
-                    ? {
-                        scale: [1, 1.04, 1],
-                        boxShadow: [
-                          '0 0 24px rgba(236, 72, 153, 0.6), 0 0 54px rgba(249, 115, 22, 0.35)',
-                          '0 0 40px rgba(0, 240, 255, 0.85), 0 0 78px rgba(236, 72, 153, 0.5)',
-                          '0 0 24px rgba(236, 72, 153, 0.6), 0 0 54px rgba(249, 115, 22, 0.35)'
-                        ]
-                      }
-                    : {
-                        scale: 1,
-                        boxShadow:
-                          '0 0 26px rgba(0, 240, 255, 0.32), 0 0 52px rgba(217, 70, 239, 0.18)'
-                      }
-                }
-                transition={voiceActive ? { duration: 1.4, repeat: Infinity, ease: 'easeInOut' } : { duration: 0.3 }}
-              >
-                <div className="w-full h-full rounded-full overflow-hidden bg-[#040811] relative">
-                  <img
-                    src={tiyanAvatar}
-                    alt="TIYAN AI Core"
-                    className="w-full h-full rounded-full object-cover group-hover:scale-105 transition-transform duration-300"
-                  />
-                  <div
-                    className="pointer-events-none absolute inset-0 rounded-full"
-                    style={{ boxShadow: 'inset 0 0 20px rgba(0, 240, 255, 0.25)' }}
-                  />
-                </div>
-              </motion.div>
-            </div>
+              title={
+                voiceActive
+                  ? 'Click to stop listening'
+                  : 'Drag to rotate 360° • Click core to speak to TIYAN'
+              }
+            />
           </div>
 
           {/* Bottom Voice Activation & Command Input Deck */}

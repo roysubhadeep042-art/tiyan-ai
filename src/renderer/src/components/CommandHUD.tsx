@@ -1,8 +1,13 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react'
 import { motion } from 'framer-motion'
-import tiyanAvatar from '../assets/tiyan-avatar.png'
+import JarvisOrb3D from './JarvisOrb3D'
 import { SystemTelemetry, AppSettings } from '@shared/types/dashboard'
-import { startVoiceRecording, VoiceRecorderController } from '../utils/audioRecorder'
+import {
+  startVoiceRecording,
+  VoiceRecorderController,
+  notifyTtsStart,
+  notifyTtsEnd
+} from '../utils/audioRecorder'
 
 interface RingGaugeProps {
   label: string
@@ -74,8 +79,6 @@ function readActiveAiConfig(): { provider: 'ollama' | 'omniroute'; model: string
   return { provider: 'omniroute', model: 'tiyan-fast' }
 }
 
-const HUD_TICKS = Array.from({ length: 36 }, (_, i) => i * 10)
-
 export default function CommandHUD(): React.JSX.Element {
   const [query, setQuery] = useState('')
   const [responseText, setResponseText] = useState('')
@@ -83,6 +86,7 @@ export default function CommandHUD(): React.JSX.Element {
   const [capturedImage, setCapturedImage] = useState<string | null>(null)
   const [isGenerating, setIsGenerating] = useState(false)
   const [voiceActive, setVoiceActive] = useState(false)
+  const [audioLevel, setAudioLevel] = useState(0)
   const [telemetry, setTelemetry] = useState<SystemTelemetry>({
     cpuUsage: 14,
     ramUsage: 48,
@@ -108,40 +112,9 @@ export default function CommandHUD(): React.JSX.Element {
     }
   }, [])
 
-  // Focus input when HUD opens, poll telemetry while mounted, handle Escape key
-  useEffect(() => {
-    inputRef.current?.focus()
-    refreshTelemetry()
-
-    const unsubscribeShown = window.tiyan.hud.onShown(() => {
-      refreshTelemetry()
-      setTimeout(() => inputRef.current?.focus(), 20)
-    })
-
-    const interval = setInterval(refreshTelemetry, 5000)
-
-    const onKeyDown = (e: KeyboardEvent): void => {
-      if (e.key === 'Escape') {
-        e.preventDefault()
-        window.tiyan.hud.hide()
-      }
-    }
-    window.addEventListener('keydown', onKeyDown)
-
-    return () => {
-      unsubscribeShown()
-      clearInterval(interval)
-      window.removeEventListener('keydown', onKeyDown)
-    }
-  }, [refreshTelemetry])
-
-  useEffect(() => {
-    responseEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
-  }, [responseText])
-
-  const sendPrompt = async (promptText: string): Promise<void> => {
+  const sendPrompt = useCallback(async (promptText: string, fromVoice: boolean = false): Promise<void> => {
     const clean = promptText.trim()
-    if (!clean || isGenerating) return
+    if (!clean) return
 
     const cfg = readActiveAiConfig()
     setAiConfig(cfg)
@@ -162,12 +135,29 @@ export default function CommandHUD(): React.JSX.Element {
       if (error && !accumulated.includes(error)) {
         accumulated += (accumulated ? '\n\n' : '') + `⚠️ Error: ${error}`
       }
-      setResponseText(accumulated || fullText || '')
+      const currentText = accumulated || fullText || ''
+      setResponseText(currentText)
 
       if (done) {
         setIsGenerating(false)
         setStatusNotice(null)
         cleanup()
+
+        if (fromVoice && currentText.trim()) {
+          const speechSynth =
+            typeof window !== 'undefined'
+              ? (window as { speechSynthesis?: SpeechSynthesis }).speechSynthesis
+              : undefined
+          if (speechSynth) {
+            speechSynth.cancel()
+            const utterance = new SpeechSynthesisUtterance(currentText)
+            utterance.onstart = () => notifyTtsStart()
+            utterance.onend = () => notifyTtsEnd()
+            utterance.onerror = () => notifyTtsEnd()
+            notifyTtsStart()
+            speechSynth.speak(utterance)
+          }
+        }
       }
     })
 
@@ -193,7 +183,55 @@ export default function CommandHUD(): React.JSX.Element {
       cleanup()
       setResponseText(`⚠️ Error: ${err?.message || String(err)}`)
     }
-  }
+  }, [])
+
+  // Focus input when HUD opens, poll telemetry while mounted, handle Escape & Clap-Wake sync
+  useEffect(() => {
+    inputRef.current?.focus()
+    refreshTelemetry()
+
+    const unsubscribeShown = window.tiyan.hud.onShown(() => {
+      refreshTelemetry()
+      setTimeout(() => inputRef.current?.focus(), 20)
+    })
+
+    const unsubscribeVoiceSync = window.tiyan.hud.onVoiceSync((payload) => {
+      if (typeof payload.voiceActive === 'boolean') {
+        setVoiceActive(payload.voiceActive)
+      }
+      if (payload.statusNotice !== undefined) {
+        setStatusNotice(payload.statusNotice)
+      }
+      if (typeof payload.transcript === 'string') {
+        setQuery(payload.transcript)
+      }
+      if (payload.submitPrompt) {
+        setQuery('')
+        void sendPrompt(payload.submitPrompt, true)
+      }
+    })
+
+    const interval = setInterval(refreshTelemetry, 5000)
+
+    const onKeyDown = (e: KeyboardEvent): void => {
+      if (e.key === 'Escape') {
+        e.preventDefault()
+        window.tiyan.hud.hide()
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+
+    return () => {
+      unsubscribeShown()
+      unsubscribeVoiceSync()
+      clearInterval(interval)
+      window.removeEventListener('keydown', onKeyDown)
+    }
+  }, [refreshTelemetry, sendPrompt])
+
+  useEffect(() => {
+    responseEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+  }, [responseText])
 
   const handleSubmit = (e: React.FormEvent): void => {
     e.preventDefault()
@@ -221,13 +259,14 @@ export default function CommandHUD(): React.JSX.Element {
         silenceThreshold: 14,
         silenceTimeoutMs: 1400,
         onSpeechDetected: () => setStatusNotice('🎙️ Voice detected... listening'),
-        onVolumeChange: () => {}
+        onVolumeChange: (vol) => setAudioLevel(Math.min(1, vol / 45))
       })
       recorderRef.current = recorder
 
       const recording = await recorder.resultPromise
       recorderRef.current = null
       setVoiceActive(false)
+      setAudioLevel(0)
 
       if (!recording?.blob || recording.blob.size < 100) {
         setStatusNotice('ℹ️ No audio captured. Try again closer to the mic.')
@@ -249,6 +288,7 @@ export default function CommandHUD(): React.JSX.Element {
     } catch (err: any) {
       recorderRef.current = null
       setVoiceActive(false)
+      setAudioLevel(0)
       setStatusNotice(`Microphone notice: ${err?.message || String(err)}`)
     }
   }
@@ -338,127 +378,15 @@ export default function CommandHUD(): React.JSX.Element {
             </defs>
           </svg>
 
-          {/* 120px Segmented Rotating Radial Core */}
-          <div
-            onClick={handleVoiceAction}
-            title={voiceActive ? 'Click to stop voice capture' : 'Click to speak to TIYAN'}
-            className="relative w-[144px] h-[144px] flex items-center justify-center flex-shrink-0 cursor-pointer group"
-          >
-            {/* Outer segmented tick-mark HUD ring */}
-            <motion.div
-              className="absolute inset-0 pointer-events-none"
-              animate={{ rotate: 360 }}
-              transition={{
-                duration: voiceActive ? 8 : 26,
-                repeat: Infinity,
-                ease: 'linear'
-              }}
-            >
-              <svg viewBox="0 0 144 144" className="w-full h-full" fill="none">
-                {HUD_TICKS.map((deg) => {
-                  const isMajor = deg % 30 === 0
-                  const rad = (deg * Math.PI) / 180
-                  const rOuter = 70
-                  const rInner = isMajor ? 63 : 66
-                  const x1 = 72 + rInner * Math.cos(rad)
-                  const y1 = 72 + rInner * Math.sin(rad)
-                  const x2 = 72 + rOuter * Math.cos(rad)
-                  const y2 = 72 + rOuter * Math.sin(rad)
-                  return (
-                    <line
-                      key={deg}
-                      x1={x1}
-                      y1={y1}
-                      x2={x2}
-                      y2={y2}
-                      stroke={voiceActive ? '#00f0ff' : isMajor ? '#00f0ff' : '#38bdf8'}
-                      strokeWidth={isMajor ? 1.5 : 0.8}
-                      opacity={voiceActive ? 0.95 : isMajor ? 0.75 : 0.38}
-                    />
-                  )
-                })}
-                <circle
-                  cx="72"
-                  cy="72"
-                  r="60"
-                  stroke="#00f0ff"
-                  strokeWidth="1.2"
-                  strokeDasharray="28 14 10 14"
-                  opacity={voiceActive ? 0.95 : 0.6}
-                />
-              </svg>
-            </motion.div>
-
-            {/* Counter-rotating inner segmented accent ring */}
-            <motion.div
-              className="absolute inset-[10px] pointer-events-none"
-              animate={{ rotate: -360 }}
-              transition={{
-                duration: voiceActive ? 6 : 18,
-                repeat: Infinity,
-                ease: 'linear'
-              }}
-            >
-              <svg viewBox="0 0 124 124" className="w-full h-full" fill="none">
-                <circle
-                  cx="62"
-                  cy="62"
-                  r="59"
-                  stroke="url(#hud-inner-ring)"
-                  strokeWidth="1.2"
-                  strokeDasharray="22 18"
-                  opacity={voiceActive ? 0.95 : 0.65}
-                />
-                <defs>
-                  <linearGradient id="hud-inner-ring" x1="0" y1="0" x2="124" y2="124">
-                    <stop offset="0%" stopColor="#00f0ff" />
-                    <stop offset="50%" stopColor="#8b5cf6" />
-                    <stop offset="100%" stopColor="#00f0ff" />
-                  </linearGradient>
-                </defs>
-              </svg>
-            </motion.div>
-
-            {/* 120px Circular Avatar Core */}
-            <motion.div
-              className="relative w-[120px] h-[120px] rounded-full p-[2px] flex items-center justify-center"
-              style={{
-                background: voiceActive
-                  ? 'linear-gradient(135deg, #00f0ff 0%, #22d3ee 50%, #38bdf8 100%)'
-                  : 'linear-gradient(135deg, #00f0ff 0%, #0284c7 50%, #8b5cf6 100%)'
-              }}
-              animate={
-                voiceActive
-                  ? {
-                      scale: [1, 1.04, 1],
-                      boxShadow: [
-                        '0 0 22px rgba(0, 240, 255, 0.55), 0 0 44px rgba(0, 240, 255, 0.25)',
-                        '0 0 36px rgba(0, 240, 255, 0.9), 0 0 68px rgba(0, 240, 255, 0.45)',
-                        '0 0 22px rgba(0, 240, 255, 0.55), 0 0 44px rgba(0, 240, 255, 0.25)'
-                      ]
-                    }
-                  : {
-                      scale: 1,
-                      boxShadow: '0 0 20px rgba(0, 240, 255, 0.28), 0 0 40px rgba(139, 92, 246, 0.14)'
-                    }
-              }
-              transition={
-                voiceActive
-                  ? { duration: 1.4, repeat: Infinity, ease: 'easeInOut' }
-                  : { duration: 0.3 }
-              }
-            >
-              <div className="w-full h-full rounded-full overflow-hidden bg-[#040812] relative">
-                <img
-                  src={tiyanAvatar}
-                  alt="TIYAN Radial Core"
-                  className="w-full h-full rounded-full object-cover group-hover:scale-105 transition-transform duration-300"
-                />
-                {voiceActive && (
-                  <div className="absolute inset-0 bg-cyan-400/15 animate-pulse rounded-full pointer-events-none" />
-                )}
-              </div>
-            </motion.div>
+          {/* 144px 3D Interactive Radial Core */}
+          <div className="flex-shrink-0 flex items-center justify-center">
+            <JarvisOrb3D
+              state={voiceActive ? 'listening' : isGenerating ? 'processing' : 'idle'}
+              audioLevel={audioLevel}
+              size={144}
+              onClick={handleVoiceAction}
+              title={voiceActive ? 'Click to stop voice capture' : 'Drag to rotate 360° • Click to speak'}
+            />
           </div>
 
           {/* Curved Quick-Action Arc Pills */}

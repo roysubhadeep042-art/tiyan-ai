@@ -91,7 +91,8 @@ function createHudWindow(): BrowserWindow {
       nodeIntegration: false,
       sandbox: false,
       preload: join(__dirname, '../preload/index.js'),
-      disableBlinkFeatures: 'Auxclick'
+      disableBlinkFeatures: 'Auxclick',
+      backgroundThrottling: false
     }
   })
 
@@ -168,7 +169,8 @@ function createWindow(): void {
       nodeIntegration: false,
       sandbox: false, // required for robust preload IPC bridging
       preload: join(__dirname, '../preload/index.js'),
-      disableBlinkFeatures: 'Auxclick'
+      disableBlinkFeatures: 'Auxclick',
+      backgroundThrottling: false
     }
   })
 
@@ -487,6 +489,54 @@ ipcMain.handle('system:read-file', async (_, filePath: string) => {
 })
 
 // ─── IPC Handlers: Floating Command HUD ─────────────────────────────────────
+function showHudWindow(): void {
+  if (!hudWindow || hudWindow.isDestroyed()) {
+    const win = createHudWindow()
+    win.once('ready-to-show', () => {
+      if (!win.isDestroyed()) {
+        positionHudOnActiveDisplay(win)
+        win.show()
+        win.focus()
+        win.webContents.send('hud:shown')
+      }
+    })
+    return
+  }
+
+  positionHudOnActiveDisplay(hudWindow)
+  hudWindow.show()
+  hudWindow.focus()
+  hudWindow.webContents.send('hud:shown')
+}
+
+ipcMain.handle('hud:show', () => {
+  showHudWindow()
+})
+
+ipcMain.handle(
+  'hud:voice-sync',
+  (
+    _,
+    payload: {
+      voiceActive?: boolean
+      statusNotice?: string | null
+      transcript?: string
+      submitPrompt?: string
+    }
+  ) => {
+    if (!hudWindow || hudWindow.isDestroyed()) {
+      const win = createHudWindow()
+      win.webContents.once('did-finish-load', () => {
+        if (!win.isDestroyed()) {
+          win.webContents.send('hud:voice-sync-event', payload)
+        }
+      })
+      return
+    }
+    hudWindow.webContents.send('hud:voice-sync-event', payload)
+  }
+)
+
 ipcMain.handle('hud:hide', () => {
   if (hudWindow && !hudWindow.isDestroyed()) {
     hudWindow.hide()
