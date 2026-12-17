@@ -1,6 +1,10 @@
 import React, { useState, useRef } from 'react'
 import { motion } from 'framer-motion'
-import { AppSettings } from '@shared/types/dashboard'
+import {
+  AppSettings,
+  SUPPORTED_VOICE_LANGUAGES,
+  VoiceLanguageCode
+} from '@shared/types/dashboard'
 import Waveform from './Waveform'
 import {
   startVoiceRecording,
@@ -8,6 +12,7 @@ import {
   notifyTtsStart,
   notifyTtsEnd
 } from '../utils/audioRecorder'
+import { detectLanguage, pickBestVoice } from '../utils/speechEngine'
 
 interface VoiceTabProps {
   settings: AppSettings
@@ -26,12 +31,18 @@ export default function VoiceTab({
   clapStatus
 }: VoiceTabProps): React.JSX.Element {
   const voiceSpeed = settings.voiceSpeed ?? 1.0
+  const voicePauseMs = settings.voicePauseMs ?? 180
   const voiceEngine = settings.voiceEngine ?? 'omniroute-stt'
   const ttsEngine = settings.ttsEngine ?? 'web-speech'
   const autoSpeak = settings.autoSpeak ?? false
   const clapWakeEnabled = settings.clapWakeEnabled ?? true
   const clapWakeMode = settings.clapWakeMode ?? 'double'
   const clapSensitivity = settings.clapSensitivity ?? 0.65
+  const voiceLanguage = settings.voiceLanguage ?? 'auto'
+  const voiceMuted = settings.voiceMuted ?? false
+  const continuousConversation = settings.continuousConversation ?? true
+  const bargeInEnabled = settings.bargeInEnabled ?? true
+  const launchOnBoot = settings.launchOnBoot ?? false
 
   const updateClapWakeSettings = (patch: Partial<AppSettings>): void => {
     const updated: AppSettings = { ...settings, ...patch }
@@ -64,8 +75,12 @@ export default function VoiceTab({
           : undefined
       if (speechSynth) {
         speechSynth.cancel()
+        const detected = detectLanguage(testText, voiceLanguage)
         const utterance = new SpeechSynthesisUtterance(testText)
         utterance.rate = voiceSpeed
+        utterance.lang = detected.bcp47
+        const bestVoice = pickBestVoice(detected.bcp47, detected.id)
+        if (bestVoice) utterance.voice = bestVoice
         utterance.onstart = () => {
           notifyTtsStart()
           setIsPlayingTest(true)
@@ -78,7 +93,7 @@ export default function VoiceTab({
           if (window.tiyan?.voice?.speak) {
             notifyTtsStart()
             window.tiyan.voice
-              .speak(testText, voiceSpeed)
+              .speak(testText, voiceSpeed, detected.id)
               .finally(() => {
                 notifyTtsEnd()
                 setIsPlayingTest(false)
@@ -91,8 +106,9 @@ export default function VoiceTab({
         notifyTtsStart()
         speechSynth.speak(utterance)
       } else if (window.tiyan?.voice?.speak) {
+        const detected = detectLanguage(testText, voiceLanguage)
         notifyTtsStart()
-        await window.tiyan.voice.speak(testText, voiceSpeed)
+        await window.tiyan.voice.speak(testText, voiceSpeed, detected.id)
         notifyTtsEnd()
         setIsPlayingTest(false)
       } else {
@@ -170,10 +186,15 @@ export default function VoiceTab({
 
       setListenResult('⚡ Sending audio to OmniRoute STT for transcription...')
       const arrayBuffer = await recording.blob.arrayBuffer()
-      const res = await window.tiyan.voice.transcribe(arrayBuffer, recording.blob.type)
+      const res = await window.tiyan.voice.transcribe(
+        arrayBuffer,
+        recording.blob.type,
+        voiceLanguage
+      )
 
       if (res.success && res.text) {
-        setListenResult(`✅ Transcribed: "${res.text}"`)
+        const langBadge = res.detectedLanguage ? ` [${res.detectedLanguage.toUpperCase()}]` : ''
+        setListenResult(`✅ Transcribed${langBadge}: "${res.text}"`)
       } else {
         setListenResult(`⚠️ ${res.error || 'OmniRoute STT was unreachable at localhost:20128.'}`)
       }
@@ -419,6 +440,113 @@ export default function VoiceTab({
         </div>
       </div>
 
+      {/* Multilingual Conversational Loop & Mini Orb Launch Card */}
+      <div className="bg-navy-800 border border-cyan-500/30 rounded-2xl p-6 flex flex-col gap-5">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h3 className="text-xs font-semibold uppercase tracking-wider text-cyan-300">
+              Multilingual Conversational Voice &amp; Desktop Mode
+            </h3>
+            <p className="text-[11px] text-slate-400 mt-0.5">
+              Speak naturally in English, Bengali, Spanish, Arabic, Chinese, French, or Hindi with full-duplex barge-in and auto-follow-up.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => window.tiyan?.miniOrb?.show()}
+            className="px-4 py-2 rounded-xl text-xs font-semibold bg-gradient-to-r from-cyan-500 to-blue-600 text-white shadow-[0_0_16px_rgba(0,240,255,0.28)] hover:shadow-[0_0_24px_rgba(0,240,255,0.45)] transition-all flex items-center gap-2 self-start sm:self-center shrink-0"
+          >
+            <span>🫧 Launch Mini Orb Mode</span>
+          </button>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div className="flex flex-col gap-1.5">
+            <label className="text-xs text-slate-300 font-medium">Default Voice Language</label>
+            <select
+              value={voiceLanguage}
+              onChange={(e) =>
+                onUpdateSettings({
+                  ...settings,
+                  voiceLanguage: e.target.value as VoiceLanguageCode
+                })
+              }
+              className="bg-navy-900 border border-navy-700 rounded-xl px-3.5 py-2.5 text-xs text-cyan-300 font-mono focus:outline-none focus:border-cyan-500"
+            >
+              {SUPPORTED_VOICE_LANGUAGES.map((lang) => (
+                <option key={lang.id} value={lang.id}>
+                  {lang.nativeName}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="flex flex-col gap-1.5 justify-center bg-navy-900/60 border border-navy-700 rounded-xl px-4 py-2.5">
+            <div className="flex items-center justify-between">
+              <div>
+                <div className="text-xs font-medium text-slate-200">Mute Voice Output</div>
+                <div className="text-[10px] text-slate-500">Silence TTS replies (also synced with System Tray)</div>
+              </div>
+              <input
+                type="checkbox"
+                checked={voiceMuted}
+                onChange={(e) => onUpdateSettings({ ...settings, voiceMuted: e.target.checked })}
+                className="w-4 h-4 accent-cyan-400 rounded cursor-pointer"
+              />
+            </div>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-2 border-t border-navy-700/70">
+          <label className="flex items-center justify-between bg-navy-900/60 border border-navy-700 rounded-xl px-3.5 py-2.5 cursor-pointer">
+            <div>
+              <div className="text-xs font-medium text-slate-200">Continuous Conversation</div>
+              <div className="text-[10px] text-slate-500">Auto-listen 6s after reply</div>
+            </div>
+            <input
+              type="checkbox"
+              checked={continuousConversation}
+              onChange={(e) =>
+                onUpdateSettings({ ...settings, continuousConversation: e.target.checked })
+              }
+              className="w-4 h-4 accent-cyan-400 rounded cursor-pointer"
+            />
+          </label>
+
+          <label className="flex items-center justify-between bg-navy-900/60 border border-navy-700 rounded-xl px-3.5 py-2.5 cursor-pointer">
+            <div>
+              <div className="text-xs font-medium text-slate-200">Barge-In Interruption</div>
+              <div className="text-[10px] text-slate-500">Speak over TIYAN to interrupt</div>
+            </div>
+            <input
+              type="checkbox"
+              checked={bargeInEnabled}
+              onChange={(e) =>
+                onUpdateSettings({ ...settings, bargeInEnabled: e.target.checked })
+              }
+              className="w-4 h-4 accent-cyan-400 rounded cursor-pointer"
+            />
+          </label>
+
+          <label className="flex items-center justify-between bg-navy-900/60 border border-navy-700 rounded-xl px-3.5 py-2.5 cursor-pointer">
+            <div>
+              <div className="text-xs font-medium text-slate-200">Launch with Windows</div>
+              <div className="text-[10px] text-slate-500">Start silently in tray at boot</div>
+            </div>
+            <input
+              type="checkbox"
+              checked={launchOnBoot}
+              onChange={async (e) => {
+                const next = e.target.checked
+                const applied = await window.tiyan.system.setLoginItem(next)
+                onUpdateSettings({ ...settings, launchOnBoot: applied })
+              }}
+              className="w-4 h-4 accent-cyan-400 rounded cursor-pointer"
+            />
+          </label>
+        </div>
+      </div>
+
       {/* Voice Controls & Test Preview */}
       <div className="bg-navy-800 border border-navy-700 rounded-2xl p-6 flex flex-col gap-5">
         <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-400">Voice Synthesis Preview</h3>
@@ -437,6 +565,27 @@ export default function VoiceTab({
                 step="0.1"
                 value={voiceSpeed}
                 onChange={(e) => onUpdateSettings({ ...settings, voiceSpeed: parseFloat(e.target.value) || 1.0 })}
+                className="accent-cyan-400 cursor-pointer"
+              />
+            </div>
+
+            <div className="flex flex-col gap-1.5">
+              <div className="flex justify-between text-xs">
+                <span className="text-slate-300 font-medium">Natural Sentence Pause</span>
+                <span className="text-cyan-400 font-mono">{voicePauseMs} ms</span>
+              </div>
+              <input
+                type="range"
+                min="0"
+                max="600"
+                step="20"
+                value={voicePauseMs}
+                onChange={(e) =>
+                  onUpdateSettings({
+                    ...settings,
+                    voicePauseMs: parseInt(e.target.value, 10) || 0
+                  })
+                }
                 className="accent-cyan-400 cursor-pointer"
               />
             </div>

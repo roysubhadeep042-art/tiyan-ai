@@ -11,8 +11,19 @@ import SettingsTab from './components/SettingsTab'
 import ErrorBoundary from './components/ErrorBoundary'
 import SplashScreen from './components/SplashScreen'
 import CommandHUD from './components/CommandHUD'
+import MiniOrbMode from './components/MiniOrbMode'
 import { useClapWake } from './hooks/useClapWake'
-import { playActivationChime, startVoiceRecording } from './utils/audioRecorder'
+import {
+  playActivationChime,
+  startVoiceRecording,
+  startBargeInMonitor,
+  VoiceRecorderController
+} from './utils/audioRecorder'
+import {
+  createStreamingSpeechController,
+  StreamingSpeechController,
+  getShortLangCode
+} from './utils/speechEngine'
 import {
   Conversation,
   MemoryItem,
@@ -32,11 +43,17 @@ const DEFAULT_SETTINGS: AppSettings = {
   voiceEngine: 'omniroute-stt',
   ttsEngine: 'web-speech',
   voiceSpeed: 1.0,
+  voicePauseMs: 180,
   autoSpeak: false,
   soundEffects: true,
   clapWakeEnabled: true,
   clapWakeMode: 'double',
-  clapSensitivity: 0.65
+  clapSensitivity: 0.65,
+  voiceLanguage: 'auto',
+  voiceMuted: false,
+  continuousConversation: true,
+  bargeInEnabled: true,
+  launchOnBoot: false
 }
 
 function mergeSettings(partial?: Partial<AppSettings> | null): AppSettings {
@@ -49,7 +66,13 @@ function mergeSettings(partial?: Partial<AppSettings> | null): AppSettings {
     fallbackModel: partial?.fallbackModel ?? partial?.ollamaModel ?? DEFAULT_SETTINGS.fallbackModel,
     clapWakeEnabled: partial?.clapWakeEnabled ?? DEFAULT_SETTINGS.clapWakeEnabled,
     clapWakeMode: partial?.clapWakeMode ?? DEFAULT_SETTINGS.clapWakeMode,
-    clapSensitivity: partial?.clapSensitivity ?? DEFAULT_SETTINGS.clapSensitivity
+    clapSensitivity: partial?.clapSensitivity ?? DEFAULT_SETTINGS.clapSensitivity,
+    voiceLanguage: partial?.voiceLanguage ?? DEFAULT_SETTINGS.voiceLanguage,
+    voiceMuted: partial?.voiceMuted ?? DEFAULT_SETTINGS.voiceMuted,
+    continuousConversation: partial?.continuousConversation ?? DEFAULT_SETTINGS.continuousConversation,
+    bargeInEnabled: partial?.bargeInEnabled ?? DEFAULT_SETTINGS.bargeInEnabled,
+    voicePauseMs: partial?.voicePauseMs ?? DEFAULT_SETTINGS.voicePauseMs,
+    launchOnBoot: partial?.launchOnBoot ?? DEFAULT_SETTINGS.launchOnBoot
   }
 }
 
@@ -57,15 +80,22 @@ export default function App(): React.JSX.Element {
   const [isHudRoute, setIsHudRoute] = useState<boolean>(() =>
     typeof window !== 'undefined' && window.location.hash.startsWith('#/hud')
   )
+  const [isMiniOrbRoute, setIsMiniOrbRoute] = useState<boolean>(() =>
+    typeof window !== 'undefined' && window.location.hash.startsWith('#/mini-orb')
+  )
   const [showSplash, setShowSplash] = useState(true)
   const [activeTab, setActiveTab] = useState('dashboard')
 
   useEffect(() => {
     const syncRoute = (): void => {
-      const hudActive = window.location.hash.startsWith('#/hud')
+      const hash = window.location.hash
+      const hudActive = hash.startsWith('#/hud')
+      const miniOrbActive = hash.startsWith('#/mini-orb')
       setIsHudRoute(hudActive)
-      document.documentElement.classList.toggle('hud-mode', hudActive)
-      document.body.classList.toggle('hud-mode', hudActive)
+      setIsMiniOrbRoute(miniOrbActive)
+      const transparentMode = hudActive || miniOrbActive
+      document.documentElement.classList.toggle('hud-mode', transparentMode)
+      document.body.classList.toggle('hud-mode', transparentMode)
     }
     syncRoute()
     window.addEventListener('hashchange', syncRoute)
@@ -90,8 +120,10 @@ export default function App(): React.JSX.Element {
     omniRouteStatus: 'online'
   })
 
+  const isOverlayWindow = isHudRoute || isMiniOrbRoute
+
   useEffect(() => {
-    if (isHudRoute) return
+    if (isOverlayWindow) return
     const fetchTelemetry = async (): Promise<void> => {
       try {
         const data = await window.tiyan.system.getTelemetry()
@@ -115,7 +147,7 @@ export default function App(): React.JSX.Element {
     fetchTelemetry()
     const interval = setInterval(fetchTelemetry, 6000)
     return () => clearInterval(interval)
-  }, [isHudRoute])
+  }, [isOverlayWindow])
 
   // Settings state (merged safely with defaults so older persisted configs never lack fields)
   const [settings, setSettings] = useState<AppSettings>(() => {
@@ -136,9 +168,12 @@ export default function App(): React.JSX.Element {
     return DEFAULT_SETTINGS
   })
 
-  const handleUpdateSettings = (next: AppSettings): void => {
-    const merged = mergeSettings(next)
-    setSettings(merged)
+  const settingsRef = useRef<AppSettings>(settings)
+  useEffect(() => {
+    settingsRef.current = settings
+  }, [settings])
+
+  const persistSettings = useCallback((merged: AppSettings): void => {
     try {
       localStorage.setItem('tiyan_settings', JSON.stringify(merged))
       localStorage.setItem(
@@ -152,87 +187,412 @@ export default function App(): React.JSX.Element {
     } catch {
       // ignore storage quota errors
     }
-  }
-
-  // Hands-free Double-Clap Wake Activation (main window only)
-  const [isClapCapturing, setIsClapCapturing] = useState(false)
-  const clapCapturingRef = useRef(false)
-
-  const handleClapWake = useCallback(async (): Promise<void> => {
-    if (isHudRoute || clapCapturingRef.current) return
-    clapCapturingRef.current = true
-    setIsClapCapturing(true)
-
-    try {
-      await playActivationChime()
-      await window.tiyan.hud.show()
-      await window.tiyan.hud.syncVoiceState({
-        voiceActive: true,
-        statusNotice: '🎙️ Clap Wake Activated — Listening (auto-stops on 1.4s silence)...'
+    if (!isOverlayWindow && window.tiyan?.system?.syncTraySettings) {
+      void window.tiyan.system.syncTraySettings({
+        clapWakeEnabled: merged.clapWakeEnabled,
+        voiceLanguage: merged.voiceLanguage,
+        voiceMuted: merged.voiceMuted,
+        launchOnBoot: merged.launchOnBoot
       })
+    }
+  }, [isOverlayWindow])
 
-      const recorder = await startVoiceRecording({
-        silenceThreshold: 14,
-        silenceTimeoutMs: 1400,
-        onSpeechDetected: () => {
-          void window.tiyan.hud.syncVoiceState({
-            voiceActive: true,
-            statusNotice: '🎙️ Voice detected — listening...'
-          })
-        }
-      })
+  const handleUpdateSettings = useCallback((next: AppSettings): void => {
+    const merged = mergeSettings(next)
+    setSettings(merged)
+    persistSettings(merged)
+  }, [persistSettings])
 
-      const recording = await recorder.resultPromise
-      if (!recording?.blob || recording.blob.size < 100) {
-        await window.tiyan.hud.syncVoiceState({
-          voiceActive: false,
-          statusNotice: 'ℹ️ No speech detected after clap wake.'
+  // Initial Tray + LoginItem sync and live Tray -> App settings updates
+  useEffect(() => {
+    if (isOverlayWindow) return
+
+    const initTraySync = async (): Promise<void> => {
+      try {
+        const openAtLogin = await window.tiyan.system.getLoginItem()
+        setSettings((prev) => {
+          const merged = mergeSettings({ ...prev, launchOnBoot: openAtLogin })
+          persistSettings(merged)
+          return merged
         })
+      } catch {
+        // ignore
+      }
+    }
+    void initTraySync()
+
+    const unsubTray = window.tiyan.system.onTraySettingsChanged((patch) => {
+      setSettings((prev) => {
+        const merged = mergeSettings({ ...prev, ...patch })
+        try {
+          localStorage.setItem('tiyan_settings', JSON.stringify(merged))
+          localStorage.setItem(
+            'tiyan_clap_wake_settings',
+            JSON.stringify({
+              clapWakeEnabled: merged.clapWakeEnabled ?? true,
+              clapWakeMode: merged.clapWakeMode ?? 'double',
+              clapSensitivity: merged.clapSensitivity ?? 0.65
+            })
+          )
+        } catch {}
+        return merged
+      })
+      if (patch.voiceMuted) {
+        voiceSpeechRef.current?.stop()
+      }
+      if (patch.voiceLanguage) {
+        void window.tiyan.miniOrb.syncState({
+          state: voiceSpeakingRef.current
+            ? 'speaking'
+            : voiceLoopActiveRef.current
+              ? 'listening'
+              : 'idle',
+          langCode: getShortLangCode(patch.voiceLanguage)
+        })
+      }
+    })
+
+    return () => {
+      unsubTray()
+    }
+  }, [isOverlayWindow, persistSettings])
+
+  // ── Full-Duplex Continuous Multilingual Voice Conversation Loop ──────────
+  const [isVoiceSessionActive, setIsVoiceSessionActive] = useState(false)
+  const voiceLoopActiveRef = useRef(false)
+  const voiceSpeakingRef = useRef(false)
+  const voiceSessionTokenRef = useRef(0)
+  const activeVoiceRecorderRef = useRef<VoiceRecorderController | null>(null)
+  const voiceSpeechRef = useRef<StreamingSpeechController | null>(null)
+  const bargeInStopRef = useRef<(() => void) | null>(null)
+  const voiceHistoryRef = useRef<Array<{ role: 'user' | 'assistant'; content: string }>>([])
+
+  const stopVoiceSession = useCallback((): void => {
+    voiceSessionTokenRef.current += 1
+    voiceLoopActiveRef.current = false
+    voiceSpeakingRef.current = false
+    setIsVoiceSessionActive(false)
+    if (activeVoiceRecorderRef.current) {
+      activeVoiceRecorderRef.current.cancel()
+      activeVoiceRecorderRef.current = null
+    }
+    bargeInStopRef.current?.()
+    bargeInStopRef.current = null
+    voiceSpeechRef.current?.stop()
+    voiceSpeechRef.current = null
+    void window.tiyan.miniOrb.syncState({
+      state: 'idle',
+      audioLevel: 0,
+      langCode: getShortLangCode(settingsRef.current.voiceLanguage)
+    })
+  }, [])
+
+  const runVoiceConversationLoop = useCallback(
+    async (triggerSource: 'clap' | 'mini-orb'): Promise<void> => {
+      if (isOverlayWindow) return
+
+      // If speaking and barge-in is enabled, interrupt TTS and immediately start listening
+      if (voiceLoopActiveRef.current && voiceSpeakingRef.current && settingsRef.current.bargeInEnabled !== false) {
+        voiceSpeechRef.current?.stop()
+        bargeInStopRef.current?.()
+        bargeInStopRef.current = null
         return
       }
 
-      await window.tiyan.hud.syncVoiceState({
-        voiceActive: false,
-        statusNotice: '⚡ Transcribing via OmniRoute STT...'
-      })
-
-      const buffer = await recording.blob.arrayBuffer()
-      const res = await window.tiyan.voice.transcribe(buffer, recording.blob.type)
-      if (res?.success && res.text) {
-        await window.tiyan.hud.syncVoiceState({
-          voiceActive: false,
-          statusNotice: `Heard: "${res.text}"`,
-          submitPrompt: res.text
-        })
-      } else {
-        await window.tiyan.hud.syncVoiceState({
-          voiceActive: false,
-          statusNotice:
-            res?.error || 'Voice captured! Connect Groq or local Whisper in OmniRoute STT.'
-        })
+      if (voiceLoopActiveRef.current) {
+        if (triggerSource === 'mini-orb') {
+          stopVoiceSession()
+        }
+        return
       }
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : String(err)
-      await window.tiyan.hud
-        .syncVoiceState({
-          voiceActive: false,
-          statusNotice: `Microphone notice: ${msg}`
-        })
-        .catch(() => {})
-    } finally {
-      clapCapturingRef.current = false
-      setIsClapCapturing(false)
-    }
-  }, [isHudRoute])
+
+      const token = ++voiceSessionTokenRef.current
+      voiceLoopActiveRef.current = true
+      setIsVoiceSessionActive(true)
+      const showHud = triggerSource === 'clap'
+
+      if (settingsRef.current.soundEffects) {
+        await playActivationChime()
+      }
+      if (showHud) {
+        await window.tiyan.hud.show()
+      }
+
+      let isFollowUp = false
+
+      try {
+        while (voiceSessionTokenRef.current === token) {
+          const cfg = settingsRef.current
+          let activeLangCode = getShortLangCode(cfg.voiceLanguage)
+
+          void window.tiyan.miniOrb.syncState({
+            state: 'listening',
+            langCode: activeLangCode,
+            audioLevel: 0
+          })
+          if (showHud) {
+            void window.tiyan.hud.syncVoiceState({
+              voiceActive: true,
+              statusNotice: isFollowUp
+                ? '🎙️ Listening for follow-up (6s)...'
+                : '🎙️ Listening... Speak naturally (stops on 1.4s silence)'
+            })
+          }
+
+          let lastSyncTs = 0
+          const recorder = await startVoiceRecording({
+            silenceThreshold: 14,
+            silenceTimeoutMs: 1400,
+            noSpeechTimeoutMs: isFollowUp ? 6000 : 0,
+            onSpeechDetected: () => {
+              if (showHud) {
+                void window.tiyan.hud.syncVoiceState({
+                  voiceActive: true,
+                  statusNotice: '🎙️ Voice detected — listening...'
+                })
+              }
+            },
+            onVolumeChange: (vol) => {
+              const now = performance.now()
+              if (now - lastSyncTs > 75) {
+                lastSyncTs = now
+                void window.tiyan.miniOrb.syncState({
+                  state: 'listening',
+                  langCode: activeLangCode,
+                  audioLevel: Math.min(1, vol / 45)
+                })
+              }
+            }
+          })
+          activeVoiceRecorderRef.current = recorder
+
+          const recording = await recorder.resultPromise
+          activeVoiceRecorderRef.current = null
+
+          if (voiceSessionTokenRef.current !== token) break
+
+          if (recording.timedOutNoSpeech || !recording?.blob || recording.blob.size < 100) {
+            if (showHud && !isFollowUp) {
+              void window.tiyan.hud.syncVoiceState({
+                voiceActive: false,
+                statusNotice: 'ℹ️ No speech detected.'
+              })
+            } else if (showHud) {
+              void window.tiyan.hud.syncVoiceState({
+                voiceActive: false,
+                statusNotice: null
+              })
+            }
+            break
+          }
+
+          void window.tiyan.miniOrb.syncState({
+            state: 'processing',
+            langCode: activeLangCode,
+            audioLevel: 0
+          })
+          if (showHud) {
+            void window.tiyan.hud.syncVoiceState({
+              voiceActive: false,
+              statusNotice: '⚡ Transcribing speech...'
+            })
+          }
+
+          const audioBuf = await recording.blob.arrayBuffer()
+          const sttRes = await window.tiyan.voice.transcribe(
+            audioBuf,
+            recording.blob.type,
+            cfg.voiceLanguage ?? 'auto'
+          )
+
+          if (voiceSessionTokenRef.current !== token) break
+
+          if (!sttRes?.success || !sttRes.text) {
+            if (showHud) {
+              void window.tiyan.hud.syncVoiceState({
+                voiceActive: false,
+                statusNotice:
+                  sttRes?.error || 'Voice captured! Connect Groq or local Whisper in OmniRoute STT.'
+              })
+            }
+            break
+          }
+
+          const userTranscript = sttRes.text.trim()
+          activeLangCode = getShortLangCode(sttRes.detectedLanguage || cfg.voiceLanguage)
+          void window.tiyan.miniOrb.syncState({
+            state: 'processing',
+            langCode: activeLangCode,
+            audioLevel: 0
+          })
+          if (showHud) {
+            void window.tiyan.hud.syncVoiceState({
+              voiceActive: false,
+              statusNotice: `Heard (${activeLangCode}): "${userTranscript}"`
+            })
+          }
+
+          // Stream LLM response & sentence-by-sentence multilingual TTS directly
+          voiceHistoryRef.current = [
+            ...voiceHistoryRef.current.slice(-8),
+            { role: 'user', content: userTranscript }
+          ]
+
+          let bargedIn = false
+          let speakingDoneResolve!: () => void
+          const speakingDonePromise = new Promise<void>((res) => {
+            speakingDoneResolve = res
+          })
+
+          const speechCtrl = createStreamingSpeechController({
+            speed: cfg.voiceSpeed ?? 1.0,
+            pauseMs: cfg.voicePauseMs ?? 180,
+            preferredLang: (sttRes.detectedLanguage as AppSettings['voiceLanguage']) || cfg.voiceLanguage,
+            muted: Boolean(cfg.voiceMuted),
+            onLanguageDetected: (langInfo) => {
+              activeLangCode = langInfo.shortCode
+              void window.tiyan.miniOrb.syncState({
+                state: voiceSpeakingRef.current ? 'speaking' : 'processing',
+                langCode: langInfo.shortCode
+              })
+            },
+            onSpeakingStart: (langInfo) => {
+              voiceSpeakingRef.current = true
+              activeLangCode = langInfo.shortCode
+              void window.tiyan.miniOrb.syncState({
+                state: 'speaking',
+                langCode: langInfo.shortCode
+              })
+              if (cfg.bargeInEnabled !== false) {
+                void startBargeInMonitor(() => {
+                  bargedIn = true
+                  speechCtrl.stop()
+                }).then((stopFn) => {
+                  if (voiceSpeakingRef.current && voiceSessionTokenRef.current === token) {
+                    bargeInStopRef.current = stopFn
+                  } else {
+                    stopFn()
+                  }
+                })
+              }
+            },
+            onSpeakingEnd: () => {
+              voiceSpeakingRef.current = false
+              bargeInStopRef.current?.()
+              bargeInStopRef.current = null
+              speakingDoneResolve()
+            }
+          })
+          voiceSpeechRef.current = speechCtrl
+
+          const streamProvider: 'ollama' | 'omniroute' =
+            cfg.activeProvider === 'ollama' ? 'ollama' : 'omniroute'
+          const activeModel =
+            streamProvider === 'ollama' ? cfg.ollamaModel : cfg.omniRouteModel
+
+          let fullReply = ''
+          const unsubChunk = window.tiyan.ai.onStreamChunk(({ chunk, done, fullText }) => {
+            if (voiceSessionTokenRef.current !== token) return
+            if (chunk) {
+              fullReply += chunk
+              speechCtrl.pushChunk(chunk)
+            }
+            if (done) {
+              if (!fullReply.trim() && fullText) {
+                fullReply = fullText
+                speechCtrl.pushChunk(fullText)
+              }
+              unsubChunk()
+              speechCtrl.flush()
+            }
+          })
+
+          const chatRes = await window.tiyan.ai.chatStream(
+            streamProvider,
+            activeModel,
+            voiceHistoryRef.current,
+            {
+              isVoice: true,
+              voiceLanguage: cfg.voiceLanguage ?? 'auto'
+            }
+          )
+          unsubChunk()
+
+          if (!fullReply.trim() && chatRes.text) {
+            fullReply = chatRes.text
+            speechCtrl.pushChunk(chatRes.text)
+          }
+          speechCtrl.flush()
+
+          if (fullReply.trim()) {
+            voiceHistoryRef.current = [
+              ...voiceHistoryRef.current.slice(-8),
+              { role: 'assistant', content: fullReply.trim() }
+            ]
+          }
+
+          await speakingDonePromise
+          voiceSpeechRef.current = null
+
+          if (voiceSessionTokenRef.current !== token) break
+
+          if (bargedIn) {
+            isFollowUp = false
+            continue
+          }
+
+          if (settingsRef.current.continuousConversation === false) {
+            break
+          }
+
+          // Wait 400ms TTS cooldown tail before reopening follow-up listener
+          await new Promise((r) => setTimeout(r, 420))
+          isFollowUp = true
+        }
+      } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : String(err)
+        if (showHud && !msg.includes('cancelled')) {
+          void window.tiyan.hud
+            .syncVoiceState({
+              voiceActive: false,
+              statusNotice: `Microphone notice: ${msg}`
+            })
+            .catch(() => {})
+        }
+      } finally {
+        if (voiceSessionTokenRef.current === token) {
+          voiceLoopActiveRef.current = false
+          voiceSpeakingRef.current = false
+          setIsVoiceSessionActive(false)
+          bargeInStopRef.current?.()
+          bargeInStopRef.current = null
+          void window.tiyan.miniOrb.syncState({
+            state: 'idle',
+            audioLevel: 0,
+            langCode: getShortLangCode(settingsRef.current.voiceLanguage)
+          })
+        }
+      }
+    },
+    [isOverlayWindow, stopVoiceSession]
+  )
+
+  useEffect(() => {
+    if (isOverlayWindow) return
+    const unsubListen = window.tiyan.miniOrb.onListenToggle(() => {
+      void runVoiceConversationLoop('mini-orb')
+    })
+    return () => unsubListen()
+  }, [isOverlayWindow, runVoiceConversationLoop])
 
   const clapStatus = useClapWake({
-    enabled: !isHudRoute && Boolean(settings.clapWakeEnabled ?? true),
+    enabled: !isOverlayWindow && Boolean(settings.clapWakeEnabled ?? true),
     requireDoubleClap: (settings.clapWakeMode ?? 'double') === 'double',
     sensitivity: settings.clapSensitivity ?? 0.65,
     cooldownMs: 1500,
-    paused: isClapCapturing,
+    paused: isVoiceSessionActive,
     onWake: () => {
-      void handleClapWake()
+      void runVoiceConversationLoop('clap')
     }
   })
 
@@ -244,7 +604,7 @@ export default function App(): React.JSX.Element {
   const [memories, setMemories] = useState<MemoryItem[]>([])
 
   useEffect(() => {
-    if (isHudRoute) return
+    if (isOverlayWindow) return
     const loadPersistedData = async (): Promise<void> => {
       try {
         const dbConvs = await window.tiyan.memory.getConversations()
@@ -321,7 +681,7 @@ export default function App(): React.JSX.Element {
       }
     }
     loadPersistedData()
-  }, [isHudRoute])
+  }, [isOverlayWindow])
 
   const currentConversation =
     conversations.find((c) => c.id === currentConversationId) ||
@@ -409,6 +769,14 @@ export default function App(): React.JSX.Element {
     return (
       <ErrorBoundary fallbackTitle="TIYAN Command HUD Error">
         <CommandHUD />
+      </ErrorBoundary>
+    )
+  }
+
+  if (isMiniOrbRoute) {
+    return (
+      <ErrorBoundary fallbackTitle="TIYAN Mini Orb Error">
+        <MiniOrbMode />
       </ErrorBoundary>
     )
   }

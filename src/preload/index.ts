@@ -4,7 +4,9 @@ import {
   WorkspaceFile,
   CommandResult,
   SystemTelemetry,
-  VoiceListenResult
+  VoiceListenResult,
+  AppSettings,
+  MiniOrbStatePayload
 } from '../shared/types'
 
 const tiyanAPI: TiyanAPI = {
@@ -21,7 +23,19 @@ const tiyanAPI: TiyanAPI = {
       electronVersion: string
       chromiumVersion: string
     }> => ipcRenderer.invoke('system:info'),
-    getTelemetry: (): Promise<SystemTelemetry> => ipcRenderer.invoke('system:telemetry')
+    getTelemetry: (): Promise<SystemTelemetry> => ipcRenderer.invoke('system:telemetry'),
+    getLoginItem: (): Promise<boolean> => ipcRenderer.invoke('system:get-login-item'),
+    setLoginItem: (enabled: boolean): Promise<boolean> =>
+      ipcRenderer.invoke('system:set-login-item', enabled),
+    syncTraySettings: (settings: Partial<AppSettings>): Promise<void> =>
+      ipcRenderer.invoke('tray:sync-settings', settings),
+    onTraySettingsChanged: (callback: (patch: Partial<AppSettings>) => void) => {
+      const subscription = (_event: any, patch: Partial<AppSettings>): void => callback(patch)
+      ipcRenderer.on('tray:settings-changed', subscription)
+      return () => {
+        ipcRenderer.removeListener('tray:settings-changed', subscription)
+      }
+    }
   },
   ai: {
     checkHealth: (): Promise<{ ollama: 'online' | 'offline'; omniRoute: 'online' | 'offline' }> =>
@@ -31,9 +45,10 @@ const tiyanAPI: TiyanAPI = {
     chatStream: (
       provider: 'ollama' | 'omniroute',
       model: string,
-      messages: Array<{ role: 'user' | 'assistant' | 'system'; content: string }>
+      messages: Array<{ role: 'user' | 'assistant' | 'system'; content: string }>,
+      options?: { isVoice?: boolean; voiceLanguage?: string }
     ): Promise<{ success: boolean; text?: string; error?: string }> =>
-      ipcRenderer.invoke('ai:chat-stream', provider, model, messages),
+      ipcRenderer.invoke('ai:chat-stream', provider, model, messages, options),
     onStreamChunk: (
       callback: (data: { chunk: string; done: boolean; error?: string; fullText?: string }) => void
     ) => {
@@ -76,15 +91,16 @@ const tiyanAPI: TiyanAPI = {
   voice: {
     listen: (timeoutSeconds?: number): Promise<VoiceListenResult> =>
       ipcRenderer.invoke('tiyan:voice:listen', timeoutSeconds),
-    speak: (text: string, rate?: number): Promise<{ success: boolean; error?: string }> =>
-      ipcRenderer.invoke('speech:speak', text, rate),
+    speak: (text: string, rate?: number, lang?: string): Promise<{ success: boolean; error?: string }> =>
+      ipcRenderer.invoke('speech:speak', text, rate, lang),
     stop: (): Promise<void> =>
       ipcRenderer.invoke('tiyan:voice:stop'),
     transcribe: (
       audioBuffer: ArrayBuffer,
-      mimeType?: string
-    ): Promise<{ success: boolean; text?: string; error?: string }> =>
-      ipcRenderer.invoke('tiyan:voice:transcribe', audioBuffer, mimeType)
+      mimeType?: string,
+      language?: string
+    ): Promise<{ success: boolean; text?: string; detectedLanguage?: string; error?: string }> =>
+      ipcRenderer.invoke('tiyan:voice:transcribe', audioBuffer, mimeType, language)
   },
   workspace: {
     selectDirectory: (): Promise<string | null> =>
@@ -172,6 +188,32 @@ const tiyanAPI: TiyanAPI = {
       ipcRenderer.on('hud:voice-sync-event', subscription)
       return () => {
         ipcRenderer.removeListener('hud:voice-sync-event', subscription)
+      }
+    }
+  },
+  miniOrb: {
+    show: (): Promise<void> => ipcRenderer.invoke('mini-orb:show'),
+    hide: (): Promise<void> => ipcRenderer.invoke('mini-orb:hide'),
+    toggle: (): Promise<void> => ipcRenderer.invoke('mini-orb:toggle'),
+    restoreDashboard: (): Promise<void> => ipcRenderer.invoke('mini-orb:restore-dashboard'),
+    setBounds: (x: number, y: number): Promise<void> =>
+      ipcRenderer.invoke('mini-orb:set-bounds', x, y),
+    getBounds: (): Promise<{ x: number; y: number }> => ipcRenderer.invoke('mini-orb:get-bounds'),
+    toggleListen: (): Promise<void> => ipcRenderer.invoke('mini-orb:toggle-listen'),
+    syncState: (payload: MiniOrbStatePayload): Promise<void> =>
+      ipcRenderer.invoke('mini-orb:sync-state', payload),
+    onState: (callback: (payload: MiniOrbStatePayload) => void) => {
+      const subscription = (_event: any, payload: MiniOrbStatePayload): void => callback(payload)
+      ipcRenderer.on('mini-orb:state-event', subscription)
+      return () => {
+        ipcRenderer.removeListener('mini-orb:state-event', subscription)
+      }
+    },
+    onListenToggle: (callback: () => void) => {
+      const subscription = (): void => callback()
+      ipcRenderer.on('mini-orb:listen-toggle-event', subscription)
+      return () => {
+        ipcRenderer.removeListener('mini-orb:listen-toggle-event', subscription)
       }
     }
   }

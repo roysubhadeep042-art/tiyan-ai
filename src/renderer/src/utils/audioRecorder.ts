@@ -1,11 +1,13 @@
 export interface AudioRecordingResult {
   blob: Blob
   durationMs: number
+  timedOutNoSpeech?: boolean
 }
 
 export interface StartRecordingOptions {
   silenceThreshold?: number
   silenceTimeoutMs?: number
+  noSpeechTimeoutMs?: number
   maxDurationMs?: number
   onVolumeChange?: (volume: number) => void
   onSpeechDetected?: () => void
@@ -171,6 +173,7 @@ export async function startVoiceRecording(
   const {
     silenceThreshold = 14,
     silenceTimeoutMs = 1400,
+    noSpeechTimeoutMs = 0,
     maxDurationMs = 20000,
     onVolumeChange,
     onSpeechDetected
@@ -276,11 +279,12 @@ export async function startVoiceRecording(
     }
   }
 
-  const stop = async (): Promise<AudioRecordingResult> => {
+  const stop = async (timedOutNoSpeech: boolean = false): Promise<AudioRecordingResult> => {
     if (!isRecording && chunks.length > 0) {
       return {
         blob: new Blob(chunks, { type: mediaRecorder.mimeType || 'audio/webm' }),
-        durationMs: Date.now() - startTime
+        durationMs: Date.now() - startTime,
+        timedOutNoSpeech
       }
     }
     cleanup()
@@ -289,7 +293,8 @@ export async function startVoiceRecording(
         const finalBlob = new Blob(chunks, { type: mediaRecorder.mimeType || 'audio/webm' })
         resolve({
           blob: finalBlob,
-          durationMs: Date.now() - startTime
+          durationMs: Date.now() - startTime,
+          timedOutNoSpeech
         })
       }
       if (mediaRecorder.state !== 'inactive') {
@@ -298,7 +303,8 @@ export async function startVoiceRecording(
         const finalBlob = new Blob(chunks, { type: mediaRecorder.mimeType || 'audio/webm' })
         resolve({
           blob: finalBlob,
-          durationMs: Date.now() - startTime
+          durationMs: Date.now() - startTime,
+          timedOutNoSpeech
         })
       }
     })
@@ -337,11 +343,17 @@ export async function startVoiceRecording(
     } else if (speechDetected) {
       if (Date.now() - lastSpeechTimestamp > silenceTimeoutMs) {
         // Automatically stop recording when silence is detected
-        stop()
+        stop(false)
           .then((res) => resolveResult(res))
           .catch((err) => rejectResult(err))
         return
       }
+    } else if (noSpeechTimeoutMs > 0 && Date.now() - startTime > noSpeechTimeoutMs) {
+      // Follow-up listen timed out cleanly without speech
+      stop(true)
+        .then((res) => resolveResult(res))
+        .catch((err) => rejectResult(err))
+      return
     }
 
     animationFrameId = requestAnimationFrame(checkAudioLevels)
@@ -360,11 +372,92 @@ export async function startVoiceRecording(
 
   return {
     stop: async () => {
-      const res = await stop()
+      const res = await stop(false)
       resolveResult(res)
       return res
     },
     cancel,
     resultPromise
   }
+}
+
+/**
+ * Lightweight voice-onset barge-in detector using the echo-cancelled warm microphone stream.
+ * Triggers `onBargeIn` when sustained human speech is detected while TIYAN TTS is playing.
+ */
+export async function startBargeInMonitor(onBargeIn: () => void): Promise<() => void> {
+  let stopped = false
+  let rafId = 0
+  let leaseAcquired = false
+  let sourceNode: MediaStreamAudioSourceNode | null = null
+  let analyserNode: AnalyserNode | null = null
+
+  const cleanup = (): void => {
+    stopped = true
+    if (rafId) cancelAnimationFrame(rafId)
+    try {
+      sourceNode?.disconnect()
+      analyserNode?.disconnect()
+    } catch {
+      // ignore
+    }
+    if (leaseAcquired) {
+      releaseWarmAudioSession()
+      leaseAcquired = false
+    }
+  }
+
+  try {
+    const session = await acquireWarmAudioSession()
+    leaseAcquired = true
+    if (stopped) {
+      cleanup()
+      return cleanup
+    }
+
+    sourceNode = session.audioContext.createMediaStreamSource(session.stream)
+    analyserNode = session.audioContext.createAnalyser()
+    analyserNode.fftSize = 256
+    sourceNode.connect(analyserNode)
+
+    const timeData = new Float32Array(analyserNode.fftSize)
+    let speechFrames = 0
+    const startedAt = performance.now()
+
+    const tick = (now: number): void => {
+      if (stopped || !analyserNode) return
+
+      // Brief 350ms grace window right after TTS begins so speaker start pop isn't misread
+      if (now - startedAt < 350) {
+        rafId = requestAnimationFrame(tick)
+        return
+      }
+
+      analyserNode.getFloatTimeDomainData(timeData)
+      let sumSq = 0
+      for (let i = 0; i < timeData.length; i++) {
+        sumSq += timeData[i] * timeData[i]
+      }
+      const rms = Math.sqrt(sumSq / timeData.length)
+
+      if (rms > 0.085) {
+        speechFrames += 1
+        if (speechFrames >= 10) {
+          cleanup()
+          onBargeIn()
+          return
+        }
+      } else {
+        speechFrames = Math.max(0, speechFrames - 1)
+      }
+
+      rafId = requestAnimationFrame(tick)
+    }
+
+    rafId = requestAnimationFrame(tick)
+  } catch {
+    cleanup()
+  }
+
+  return cleanup
 }

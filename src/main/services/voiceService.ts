@@ -7,6 +7,48 @@ export interface VoiceListenResponse {
   error?: string
 }
 
+const LANG_CULTURE_MAP: Record<string, string> = {
+  en: 'en-US',
+  bn: 'bn-BD',
+  es: 'es-ES',
+  ar: 'ar-SA',
+  zh: 'zh-CN',
+  fr: 'fr-FR',
+  hi: 'hi-IN'
+}
+
+export function detectLanguageFromText(text: string): string {
+  const sample = (text || '').trim()
+  if (!sample) return 'en'
+  if (/[\u0980-\u09FF]/.test(sample)) return 'bn'
+  if (/[\u0900-\u097F]/.test(sample)) return 'hi'
+  if (/[\u0600-\u06FF]/.test(sample)) return 'ar'
+  if (/[\u4E00-\u9FFF]/.test(sample)) return 'zh'
+
+  const lower = sample.toLowerCase()
+  if (/[¿¡ñ]|\b(hola|gracias|buenos|cómo|qué|dónde|por favor|necesito|quiero|está)\b/i.test(lower)) {
+    return 'es'
+  }
+  if (/[çœ]|\b(bonjour|merci|comment|pourquoi|salut|s'il vous plaît|je veux|est-ce que)\b/i.test(lower)) {
+    return 'fr'
+  }
+  return 'en'
+}
+
+function normalizeLanguageCode(raw?: string): string | undefined {
+  if (!raw) return undefined
+  const lower = raw.toLowerCase().trim()
+  if (!lower || lower === 'auto') return undefined
+  if (lower.startsWith('en')) return 'en'
+  if (lower.startsWith('bn') || lower.includes('bengali') || lower.includes('bangla')) return 'bn'
+  if (lower.startsWith('es') || lower.includes('spanish')) return 'es'
+  if (lower.startsWith('ar') || lower.includes('arabic')) return 'ar'
+  if (lower.startsWith('zh') || lower.includes('chinese') || lower.includes('mandarin')) return 'zh'
+  if (lower.startsWith('fr') || lower.includes('french')) return 'fr'
+  if (lower.startsWith('hi') || lower.includes('hindi')) return 'hi'
+  return undefined
+}
+
 export class VoiceService {
   private currentProcess: ChildProcess | null = null
   private currentSpeakProcess: ChildProcess | null = null
@@ -14,19 +56,26 @@ export class VoiceService {
   /**
    * Run offline text-to-speech using Windows PowerShell System.Speech.Synthesis
    */
-  async speak(text: string, rate: number = 1.0): Promise<{ success: boolean; error?: string }> {
+  async speak(text: string, rate: number = 1.0, lang?: string): Promise<{ success: boolean; error?: string }> {
     this.stopSpeaking()
     const cleanText = (text || '').replace(/"/g, '`"').trim()
     if (!cleanText) return { success: true }
 
     // PowerShell rate range is typically -10 to 10. Map 0.5-2.0 speed to -4 to 4
     const psRate = Math.min(10, Math.max(-10, Math.round((rate - 1.0) * 8)))
+    const normLang = normalizeLanguageCode(lang)
+    const culture = normLang ? LANG_CULTURE_MAP[normLang] : undefined
+
+    const cultureSelectSnippet = culture
+      ? `try { $synth.SelectVoiceByHints([System.Speech.Synthesis.VoiceGender]::NotSet, [System.Speech.Synthesis.VoiceAge]::NotSet, 0, [System.Globalization.CultureInfo]::GetCultureInfo('${culture}')) } catch {}`
+      : ''
 
     const script = `
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 Add-Type -AssemblyName System.Speech
 try {
   $synth = New-Object System.Speech.Synthesis.SpeechSynthesizer
+  ${cultureSelectSnippet}
   $synth.Rate = ${psRate}
   $synth.Speak("${cleanText}")
   $synth.Dispose()
@@ -169,12 +218,14 @@ try {
   }
 
   /**
-   * Transcribe recorded audio using OmniRoute STT (POST /v1/audio/transcriptions)
+   * Transcribe recorded audio using OmniRoute STT (POST /v1/audio/transcriptions).
+   * Omit 'language' when language is 'auto' so Whisper auto-detects across all 7 languages & code-switching.
    */
   async transcribeAudio(
     audioBuffer: Buffer,
-    mimeType: string = 'audio/webm'
-  ): Promise<{ success: boolean; text?: string; error?: string }> {
+    mimeType: string = 'audio/webm',
+    language?: string
+  ): Promise<{ success: boolean; text?: string; detectedLanguage?: string; error?: string }> {
     try {
       if (!audioBuffer || audioBuffer.length === 0) {
         return { success: false, error: 'Empty audio buffer' }
@@ -182,12 +233,15 @@ try {
 
       const apiKey = aiProviderManager.getApiKey()
       const url = 'http://localhost:20128/v1/audio/transcriptions'
+      const pinnedLang = normalizeLanguageCode(language)
 
       const formData = new FormData()
       const blob = new Blob([audioBuffer], { type: mimeType })
       formData.append('file', blob, 'audio.webm')
       formData.append('model', 'groq/whisper-large-v3-turbo')
-      formData.append('language', 'en')
+      if (pinnedLang) {
+        formData.append('language', pinnedLang)
+      }
 
       const headers: Record<string, string> = {}
       if (apiKey) {
@@ -240,9 +294,14 @@ try {
         }
       }
 
+      const cleanText = text.trim()
+      const detectedLanguage =
+        pinnedLang || normalizeLanguageCode(data?.language) || detectLanguageFromText(cleanText)
+
       return {
         success: true,
-        text: text.trim()
+        text: cleanText,
+        detectedLanguage
       }
     } catch (err: any) {
       return {

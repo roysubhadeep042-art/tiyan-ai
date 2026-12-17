@@ -7,7 +7,8 @@ import {
   WorkspaceFile,
   CommandResult
 } from '@shared/types/dashboard'
-import { notifyTtsStart, notifyTtsEnd } from '../utils/audioRecorder'
+import { notifyTtsEnd } from '../utils/audioRecorder'
+import { createStreamingSpeechController, StreamingSpeechController } from '../utils/speechEngine'
 
 interface ChatTabProps {
   currentConversation: Conversation
@@ -29,6 +30,7 @@ export default function ChatTab({
   const [inputMessage, setInputMessage] = useState('')
   const [isGenerating, setIsGenerating] = useState(false)
   const spokenMessageIds = useRef<Set<string>>(new Set())
+  const speechControllerRef = useRef<StreamingSpeechController | null>(null)
 
   // ── Workspace & Tools Panel State ──────────────────────────────────────────
   const [showToolsPanel, setShowToolsPanel] = useState(false)
@@ -100,6 +102,8 @@ export default function ChatTab({
   }
 
   const handleStopSpeaking = (): void => {
+    speechControllerRef.current?.stop()
+    speechControllerRef.current = null
     const speechSynth =
       typeof window !== 'undefined'
         ? (window as { speechSynthesis?: SpeechSynthesis }).speechSynthesis
@@ -279,10 +283,27 @@ export default function ChatTab({
 
     let accumulatedAssistantText = ''
     let isEncounteredError = false
+    const shouldSpeak = (fromVoice || settings.autoSpeak) && !settings.voiceMuted
+    const streamSpeech =
+      shouldSpeak && !spokenMessageIds.current.has(assistantMsgId)
+        ? createStreamingSpeechController({
+            speed: settings.voiceSpeed ?? 1.0,
+            pauseMs: settings.voicePauseMs ?? 180,
+            preferredLang: settings.voiceLanguage ?? 'auto',
+            muted: Boolean(settings.voiceMuted)
+          })
+        : null
+
+    if (streamSpeech) {
+      spokenMessageIds.current.add(assistantMsgId)
+      speechControllerRef.current?.stop()
+      speechControllerRef.current = streamSpeech
+    }
 
     const cleanup = window.tiyan.ai.onStreamChunk(({ chunk, done, error, fullText }) => {
       if (chunk) {
         accumulatedAssistantText += chunk
+        streamSpeech?.pushChunk(chunk)
       }
       if (fullText && !accumulatedAssistantText) {
         accumulatedAssistantText = fullText
@@ -337,43 +358,11 @@ export default function ChatTab({
         window.tiyan.memory.saveConversation(guaranteedConv)
         cleanup()
 
-        // Speak aloud ONLY when fromVoice is true OR user explicitly enabled autoSpeak,
-        // and guarded by spokenMessageIds Set so it NEVER speaks twice on re-renders
-        const shouldSpeak = (fromVoice || settings.autoSpeak) && guaranteedContent.trim()
-        if (shouldSpeak && !spokenMessageIds.current.has(assistantMsgId)) {
-          spokenMessageIds.current.add(assistantMsgId)
-          const rate = settings.voiceSpeed ?? 1.0
-
-          const speechSynth =
-            typeof window !== 'undefined'
-              ? (window as { speechSynthesis?: SpeechSynthesis }).speechSynthesis
-              : undefined
-          if (speechSynth) {
-            speechSynth.cancel()
-            const utterance = new SpeechSynthesisUtterance(guaranteedContent)
-            utterance.rate = rate
-            utterance.onstart = () => notifyTtsStart()
-            utterance.onend = () => notifyTtsEnd()
-            utterance.onerror = () => {
-              if (window.tiyan?.voice?.speak) {
-                notifyTtsStart()
-                window.tiyan.voice
-                  .speak(guaranteedContent, rate)
-                  .finally(() => notifyTtsEnd())
-                  .catch(() => {})
-              } else {
-                notifyTtsEnd()
-              }
-            }
-            notifyTtsStart()
-            speechSynth.speak(utterance)
-          } else if (window.tiyan?.voice?.speak) {
-            notifyTtsStart()
-            window.tiyan.voice
-              .speak(guaranteedContent, rate)
-              .finally(() => notifyTtsEnd())
-              .catch(() => {})
+        if (streamSpeech) {
+          if (!accumulatedAssistantText.trim() && guaranteedContent) {
+            streamSpeech.pushChunk(guaranteedContent)
           }
+          streamSpeech.flush()
         }
       }
     })
@@ -387,7 +376,11 @@ export default function ChatTab({
       const res = await window.tiyan.ai.chatStream(
         streamProvider,
         activeModel,
-        apiMessages
+        apiMessages,
+        {
+          isVoice: fromVoice,
+          voiceLanguage: settings.voiceLanguage ?? 'auto'
+        }
       )
 
       if (!res.success) {

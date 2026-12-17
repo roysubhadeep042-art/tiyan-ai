@@ -6,10 +6,19 @@ import {
   globalShortcut,
   screen,
   desktopCapturer,
-  clipboard
+  clipboard,
+  Tray,
+  Menu,
+  nativeImage
 } from 'electron'
 import { join } from 'path'
 import { existsSync, readFileSync } from 'fs'
+import {
+  AppSettings,
+  MiniOrbStatePayload,
+  SUPPORTED_VOICE_LANGUAGES,
+  VoiceLanguageCode
+} from '../shared/types'
 import { aiProviderManager } from './services/aiProvider'
 import { memoryService } from './services/memoryService'
 import { voiceService } from './services/voiceService'
@@ -62,6 +71,235 @@ loadEnv()
 
 let mainWindow: BrowserWindow | null = null
 let hudWindow: BrowserWindow | null = null
+let miniOrbWindow: BrowserWindow | null = null
+let tray: Tray | null = null
+let isQuitting = false
+let lastActiveMode: 'dashboard' | 'mini-orb' = 'dashboard'
+
+let traySettings: {
+  clapWakeEnabled: boolean
+  voiceLanguage: VoiceLanguageCode
+  voiceMuted: boolean
+  launchOnBoot: boolean
+} = {
+  clapWakeEnabled: true,
+  voiceLanguage: 'auto',
+  voiceMuted: false,
+  launchOnBoot: false
+}
+
+function loadAppIcon(): Electron.NativeImage {
+  const candidates = [
+    join(process.cwd(), 'resources/icon.ico'),
+    join(__dirname, '../../resources/icon.ico'),
+    join(app.getAppPath(), 'resources/icon.ico'),
+    join(process.resourcesPath || '', 'icon.ico'),
+    'D:\\Tiyan\\resources\\icon.ico'
+  ]
+  for (const iconPath of candidates) {
+    if (iconPath && existsSync(iconPath)) {
+      const img = nativeImage.createFromPath(iconPath)
+      if (!img.isEmpty()) return img
+    }
+  }
+  return nativeImage.createEmpty()
+}
+
+function broadcastTrayPatch(patch: Partial<AppSettings>): void {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('tray:settings-changed', patch)
+  }
+  if (miniOrbWindow && !miniOrbWindow.isDestroyed()) {
+    miniOrbWindow.webContents.send('tray:settings-changed', patch)
+  }
+}
+
+function restoreMainWindow(): void {
+  lastActiveMode = 'dashboard'
+  if (miniOrbWindow && !miniOrbWindow.isDestroyed() && miniOrbWindow.isVisible()) {
+    miniOrbWindow.hide()
+  }
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    createWindow()
+    return
+  }
+  if (mainWindow.isMinimized()) {
+    mainWindow.restore()
+  }
+  mainWindow.show()
+  mainWindow.focus()
+}
+
+function createMiniOrbWindow(): BrowserWindow {
+  const primary = screen.getPrimaryDisplay()
+  const { x, y, width, height } = primary.workArea
+  const orbWinWidth = 164
+  const orbWinHeight = 188
+  const defaultX = Math.round(x + width - orbWinWidth - 20)
+  const defaultY = Math.round(y + height - orbWinHeight - 20)
+
+  miniOrbWindow = new BrowserWindow({
+    width: orbWinWidth,
+    height: orbWinHeight,
+    x: defaultX,
+    y: defaultY,
+    frame: false,
+    transparent: true,
+    backgroundColor: '#00000000',
+    resizable: false,
+    skipTaskbar: true,
+    alwaysOnTop: true,
+    hasShadow: false,
+    show: false,
+    webPreferences: {
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: false,
+      preload: join(__dirname, '../preload/index.js'),
+      disableBlinkFeatures: 'Auxclick',
+      backgroundThrottling: false
+    }
+  })
+
+  miniOrbWindow.setAlwaysOnTop(true, 'floating')
+
+  miniOrbWindow.on('closed', () => {
+    miniOrbWindow = null
+  })
+
+  const isDev = process.env.NODE_ENV === 'development' || !app.isPackaged
+  if (isDev && process.env['ELECTRON_RENDERER_URL']) {
+    const baseUrl = process.env['ELECTRON_RENDERER_URL'].replace(/\/$/, '')
+    miniOrbWindow.loadURL(`${baseUrl}/#/mini-orb`)
+  } else {
+    miniOrbWindow.loadFile(join(__dirname, '../renderer/index.html'), { hash: 'mini-orb' })
+  }
+
+  return miniOrbWindow
+}
+
+function showMiniOrb(hideDashboard: boolean = true): void {
+  lastActiveMode = 'mini-orb'
+  if (hideDashboard && mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible()) {
+    mainWindow.hide()
+  }
+  if (!miniOrbWindow || miniOrbWindow.isDestroyed()) {
+    const win = createMiniOrbWindow()
+    win.once('ready-to-show', () => {
+      if (!win.isDestroyed()) {
+        win.show()
+      }
+    })
+    return
+  }
+  miniOrbWindow.show()
+}
+
+function toggleMiniOrb(): void {
+  if (miniOrbWindow && !miniOrbWindow.isDestroyed() && miniOrbWindow.isVisible()) {
+    miniOrbWindow.hide()
+    if (!mainWindow || mainWindow.isDestroyed() || !mainWindow.isVisible()) {
+      restoreMainWindow()
+    }
+  } else {
+    showMiniOrb(true)
+  }
+}
+
+function rebuildTrayMenu(): void {
+  if (!tray || tray.isDestroyed()) return
+  const loginOpenAtLogin = app.getLoginItemSettings().openAtLogin
+  traySettings.launchOnBoot = loginOpenAtLogin
+
+  const languageSubmenu: Electron.MenuItemConstructorOptions[] = SUPPORTED_VOICE_LANGUAGES.map(
+    (lang) => ({
+      label: lang.nativeName,
+      type: 'radio',
+      checked: traySettings.voiceLanguage === lang.id,
+      click: () => {
+        traySettings.voiceLanguage = lang.id
+        broadcastTrayPatch({ voiceLanguage: lang.id })
+        rebuildTrayMenu()
+      }
+    })
+  )
+
+  const contextMenu = Menu.buildFromTemplate([
+    {
+      label: 'Open Dashboard',
+      click: () => restoreMainWindow()
+    },
+    {
+      label: 'Toggle Mini Orb Mode',
+      click: () => toggleMiniOrb()
+    },
+    { type: 'separator' },
+    {
+      label: 'Hands-Free Clap-Wake',
+      type: 'checkbox',
+      checked: traySettings.clapWakeEnabled,
+      click: (menuItem) => {
+        traySettings.clapWakeEnabled = menuItem.checked
+        broadcastTrayPatch({ clapWakeEnabled: menuItem.checked })
+        rebuildTrayMenu()
+      }
+    },
+    {
+      label: 'Voice Language',
+      submenu: languageSubmenu
+    },
+    {
+      label: traySettings.voiceMuted ? 'Unmute Voice' : 'Mute Voice',
+      type: 'checkbox',
+      checked: traySettings.voiceMuted,
+      click: (menuItem) => {
+        traySettings.voiceMuted = menuItem.checked
+        if (menuItem.checked) {
+          voiceService.stop()
+        }
+        broadcastTrayPatch({ voiceMuted: menuItem.checked })
+        rebuildTrayMenu()
+      }
+    },
+    { type: 'separator' },
+    {
+      label: 'Launch with Windows',
+      type: 'checkbox',
+      checked: loginOpenAtLogin,
+      click: (menuItem) => {
+        app.setLoginItemSettings({ openAtLogin: menuItem.checked })
+        traySettings.launchOnBoot = menuItem.checked
+        broadcastTrayPatch({ launchOnBoot: menuItem.checked })
+        rebuildTrayMenu()
+      }
+    },
+    { type: 'separator' },
+    {
+      label: 'Quit TIYAN AI',
+      click: () => {
+        isQuitting = true
+        app.quit()
+      }
+    }
+  ])
+
+  tray.setContextMenu(contextMenu)
+}
+
+function createTray(): void {
+  if (tray) return
+  const icon = loadAppIcon()
+  tray = new Tray(icon)
+  tray.setToolTip('TIYAN AI v3.2.0 — Ready')
+  tray.on('double-click', () => {
+    if (lastActiveMode === 'mini-orb') {
+      showMiniOrb(false)
+    } else {
+      restoreMainWindow()
+    }
+  })
+  rebuildTrayMenu()
+}
 
 function positionHudOnActiveDisplay(win: BrowserWindow): void {
   const hudWidth = 760
@@ -178,11 +416,22 @@ function createWindow(): void {
     mainWindow?.show()
   })
 
+  mainWindow.on('close', (e) => {
+    if (!isQuitting) {
+      e.preventDefault()
+      mainWindow?.hide()
+    }
+  })
+
   mainWindow.on('closed', () => {
     mainWindow = null
     if (hudWindow && !hudWindow.isDestroyed()) {
       hudWindow.destroy()
       hudWindow = null
+    }
+    if (miniOrbWindow && !miniOrbWindow.isDestroyed()) {
+      miniOrbWindow.destroy()
+      miniOrbWindow = null
     }
   })
 
@@ -200,8 +449,11 @@ function createWindow(): void {
 }
 
 app.whenReady().then(() => {
+  traySettings.launchOnBoot = app.getLoginItemSettings().openAtLogin
   createWindow()
   createHudWindow()
+  createMiniOrbWindow()
+  createTray()
 
   const registeredAltSpace = globalShortcut.register('Alt+Space', toggleHudWindow)
   if (!registeredAltSpace) {
@@ -212,16 +464,30 @@ app.whenReady().then(() => {
   }
 
   app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) createWindow()
+    if (BrowserWindow.getAllWindows().length === 0) {
+      createWindow()
+    } else {
+      restoreMainWindow()
+    }
   })
+})
+
+app.on('before-quit', () => {
+  isQuitting = true
 })
 
 app.on('will-quit', () => {
   globalShortcut.unregisterAll()
+  if (tray && !tray.isDestroyed()) {
+    tray.destroy()
+    tray = null
+  }
 })
 
 app.on('window-all-closed', () => {
-  if (process.platform !== 'darwin') app.quit()
+  if (isQuitting && process.platform !== 'darwin') {
+    app.quit()
+  }
 })
 
 // ─── IPC Handlers: Window Controls ──────────────────────────────────────────
@@ -246,6 +512,33 @@ ipcMain.handle('system:info', () => ({
 
 ipcMain.handle('system:telemetry', async () => {
   return await desktopTools.getSystemTelemetry()
+})
+
+ipcMain.handle('system:get-login-item', () => {
+  return app.getLoginItemSettings().openAtLogin
+})
+
+ipcMain.handle('system:set-login-item', (_, enabled: boolean) => {
+  app.setLoginItemSettings({ openAtLogin: Boolean(enabled) })
+  traySettings.launchOnBoot = app.getLoginItemSettings().openAtLogin
+  rebuildTrayMenu()
+  return traySettings.launchOnBoot
+})
+
+ipcMain.handle('tray:sync-settings', (_, settings: Partial<AppSettings>) => {
+  if (typeof settings.clapWakeEnabled === 'boolean') {
+    traySettings.clapWakeEnabled = settings.clapWakeEnabled
+  }
+  if (settings.voiceLanguage) {
+    traySettings.voiceLanguage = settings.voiceLanguage
+  }
+  if (typeof settings.voiceMuted === 'boolean') {
+    traySettings.voiceMuted = settings.voiceMuted
+  }
+  if (typeof settings.launchOnBoot === 'boolean') {
+    traySettings.launchOnBoot = settings.launchOnBoot
+  }
+  rebuildTrayMenu()
 })
 
 // ─── IPC Handlers: AI Provider Manager ──────────────────────────────────────
@@ -303,7 +596,8 @@ ipcMain.handle(
     event,
     provider: 'ollama' | 'omniroute',
     model: string,
-    messages: Array<{ role: 'user' | 'assistant' | 'system'; content: string }>
+    messages: Array<{ role: 'user' | 'assistant' | 'system'; content: string }>,
+    options?: { isVoice?: boolean; voiceLanguage?: string }
   ) => {
     const channel = 'ai:stream-chunk'
     try {
@@ -341,9 +635,23 @@ ipcMain.handle(
         desktopActionContext = `\n\nDesktop & Browser Actions: The user is requesting to launch an application, open their browser, or open a website URL. Always call the matching tool ('open_url', 'open_browser', or 'launch_app') to execute the user's command immediately on Windows.`
       }
 
+      let voiceContext = ''
+      if (options?.isVoice) {
+        const pinnedLangInfo =
+          options.voiceLanguage && options.voiceLanguage !== 'auto'
+            ? SUPPORTED_VOICE_LANGUAGES.find((l) => l.id === options.voiceLanguage)?.label
+            : undefined
+        voiceContext =
+          `\n\nConversational Voice Mode: Always respond concisely, warmly, and conversationally in the exact same language the user just spoke (English, Bengali, Spanish, Arabic, Chinese, French, or Hindi). Avoid markdown symbols, bullet lists, or URLs when speaking so TTS sounds natural.` +
+          (pinnedLangInfo ? ` If the user's message is ambiguous, respond in ${pinnedLangInfo}.` : '')
+      }
+
       const enhancedMessages = messages.map((m) => {
         if (m.role === 'system') {
-          return { ...m, content: m.content + memoryContext + fileContext + webContext + desktopActionContext }
+          return {
+            ...m,
+            content: m.content + memoryContext + fileContext + webContext + desktopActionContext + voiceContext
+          }
         }
         return m
       })
@@ -351,7 +659,7 @@ ipcMain.handle(
       if (!enhancedMessages.some((m) => m.role === 'system')) {
         enhancedMessages.unshift({
           role: 'system',
-          content: `You are TIYAN, a fast, intelligent Windows 11 Jarvis-style desktop assistant. You assist with general desktop tasks, queries, voice commands, system automation, live web search, user files across Downloads, Desktop, Documents, C:, and D: drives, and coding in the workspace when requested.${memoryContext}${fileContext}${webContext}${desktopActionContext}`
+          content: `You are TIYAN, a fast, intelligent Windows 11 Jarvis-style desktop assistant. You assist with general desktop tasks, queries, voice commands, system automation, live web search, user files across Downloads, Desktop, Documents, C:, and D: drives, and coding in the workspace when requested.${memoryContext}${fileContext}${webContext}${desktopActionContext}${voiceContext}`
         })
       }
 
@@ -393,12 +701,12 @@ ipcMain.handle('tiyan:voice:listen', async (_, timeoutSeconds?: number) => {
   return await voiceService.listen(timeoutSeconds || 6)
 })
 
-ipcMain.handle('speech:speak', async (_, text: string, rate?: number) => {
-  return await voiceService.speak(text, rate || 1.0)
+ipcMain.handle('speech:speak', async (_, text: string, rate?: number, lang?: string) => {
+  return await voiceService.speak(text, rate || 1.0, lang)
 })
 
-ipcMain.handle('tiyan:voice:speak', async (_, text: string, rate?: number) => {
-  return await voiceService.speak(text, rate || 1.0)
+ipcMain.handle('tiyan:voice:speak', async (_, text: string, rate?: number, lang?: string) => {
+  return await voiceService.speak(text, rate || 1.0, lang)
 })
 
 ipcMain.handle('tiyan:voice:stop', () => {
@@ -406,21 +714,23 @@ ipcMain.handle('tiyan:voice:stop', () => {
   return { success: true }
 })
 
-ipcMain.handle('tiyan:voice:transcribe', async (_, arrayBuffer: any, mimeType?: string) => {
-  try {
-    if (!arrayBuffer) {
-      return { success: false, error: 'OmniRoute STT unavailable: empty audio data' }
-    }
-    const buffer = Buffer.isBuffer(arrayBuffer)
-      ? arrayBuffer
-      : arrayBuffer instanceof ArrayBuffer
-        ? Buffer.from(arrayBuffer)
-        : ArrayBuffer.isView(arrayBuffer)
-          ? Buffer.from(arrayBuffer.buffer, arrayBuffer.byteOffset, arrayBuffer.byteLength)
-          : Buffer.from(arrayBuffer)
+ipcMain.handle(
+  'tiyan:voice:transcribe',
+  async (_, arrayBuffer: any, mimeType?: string, language?: string) => {
+    try {
+      if (!arrayBuffer) {
+        return { success: false, error: 'OmniRoute STT unavailable: empty audio data' }
+      }
+      const buffer = Buffer.isBuffer(arrayBuffer)
+        ? arrayBuffer
+        : arrayBuffer instanceof ArrayBuffer
+          ? Buffer.from(arrayBuffer)
+          : ArrayBuffer.isView(arrayBuffer)
+            ? Buffer.from(arrayBuffer.buffer, arrayBuffer.byteOffset, arrayBuffer.byteLength)
+            : Buffer.from(arrayBuffer)
 
-    return await voiceService.transcribeAudio(buffer, mimeType || 'audio/webm')
-  } catch (err: any) {
+      return await voiceService.transcribeAudio(buffer, mimeType || 'audio/webm', language)
+    } catch (err: any) {
     console.warn('[IPC tiyan:voice:transcribe error]:', err)
     return {
       success: false,
@@ -584,5 +894,50 @@ ipcMain.handle('hud:capture-screen', async () => {
     }
   } catch (err: any) {
     return { success: false, error: err?.message || String(err) }
+  }
+})
+
+// ─── IPC Handlers: Floating Mini 3D Orb Mode ─────────────────────────────────
+ipcMain.handle('mini-orb:show', () => {
+  showMiniOrb(true)
+})
+
+ipcMain.handle('mini-orb:hide', () => {
+  if (miniOrbWindow && !miniOrbWindow.isDestroyed()) {
+    miniOrbWindow.hide()
+  }
+})
+
+ipcMain.handle('mini-orb:toggle', () => {
+  toggleMiniOrb()
+})
+
+ipcMain.handle('mini-orb:restore-dashboard', () => {
+  restoreMainWindow()
+})
+
+ipcMain.handle('mini-orb:set-bounds', (_, x: number, y: number) => {
+  if (miniOrbWindow && !miniOrbWindow.isDestroyed() && Number.isFinite(x) && Number.isFinite(y)) {
+    miniOrbWindow.setBounds({ x: Math.round(x), y: Math.round(y), width: 164, height: 188 })
+  }
+})
+
+ipcMain.handle('mini-orb:get-bounds', () => {
+  if (miniOrbWindow && !miniOrbWindow.isDestroyed()) {
+    const b = miniOrbWindow.getBounds()
+    return { x: b.x, y: b.y }
+  }
+  return { x: 0, y: 0 }
+})
+
+ipcMain.handle('mini-orb:toggle-listen', () => {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('mini-orb:listen-toggle-event')
+  }
+})
+
+ipcMain.handle('mini-orb:sync-state', (_, payload: MiniOrbStatePayload) => {
+  if (miniOrbWindow && !miniOrbWindow.isDestroyed()) {
+    miniOrbWindow.webContents.send('mini-orb:state-event', payload)
   }
 })

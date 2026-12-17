@@ -6,7 +6,8 @@ import {
   MemoryItem,
   SystemTelemetry,
   WorkspaceFile,
-  CommandResult
+  CommandResult,
+  MiniOrbStatePayload
 } from './dashboard'
 
 export * from './dashboard'
@@ -39,6 +40,10 @@ export interface TiyanAPI {
   system: {
     getInfo: () => Promise<SystemInfo>
     getTelemetry: () => Promise<SystemTelemetry>
+    getLoginItem: () => Promise<boolean>
+    setLoginItem: (enabled: boolean) => Promise<boolean>
+    syncTraySettings: (settings: Partial<AppSettings>) => Promise<void>
+    onTraySettingsChanged: (callback: (patch: Partial<AppSettings>) => void) => () => void
   }
   ai: {
     checkHealth: () => Promise<HealthStatus>
@@ -46,7 +51,8 @@ export interface TiyanAPI {
     chatStream: (
       provider: 'ollama' | 'omniroute',
       model: string,
-      messages: Array<{ role: 'user' | 'assistant' | 'system'; content: string }>
+      messages: Array<{ role: 'user' | 'assistant' | 'system'; content: string }>,
+      options?: { isVoice?: boolean; voiceLanguage?: string }
     ) => Promise<{ success: boolean; text?: string; error?: string }>
     onStreamChunk: (callback: (data: { chunk: string; done: boolean; error?: string; fullText?: string }) => void) => () => void
     setOmniRouteKey: (key: string) => Promise<{ success: boolean }>
@@ -62,9 +68,13 @@ export interface TiyanAPI {
   }
   voice: {
     listen: (timeoutSeconds?: number) => Promise<VoiceListenResult>
-    speak: (text: string, rate?: number) => Promise<{ success: boolean; error?: string }>
+    speak: (text: string, rate?: number, lang?: string) => Promise<{ success: boolean; error?: string }>
     stop: () => Promise<void>
-    transcribe: (audioBuffer: ArrayBuffer, mimeType?: string) => Promise<{ success: boolean; text?: string; error?: string }>
+    transcribe: (
+      audioBuffer: ArrayBuffer,
+      mimeType?: string,
+      language?: string
+    ) => Promise<{ success: boolean; text?: string; detectedLanguage?: string; error?: string }>
   }
   workspace: {
     selectDirectory: () => Promise<string | null>
@@ -137,6 +147,18 @@ export interface TiyanAPI {
         submitPrompt?: string
       }) => void
     ) => () => void
+  }
+  miniOrb: {
+    show: () => Promise<void>
+    hide: () => Promise<void>
+    toggle: () => Promise<void>
+    restoreDashboard: () => Promise<void>
+    setBounds: (x: number, y: number) => Promise<void>
+    getBounds: () => Promise<{ x: number; y: number }>
+    toggleListen: () => Promise<void>
+    syncState: (payload: MiniOrbStatePayload) => Promise<void>
+    onState: (callback: (payload: MiniOrbStatePayload) => void) => () => void
+    onListenToggle: (callback: () => void) => () => void
   }
 }
 

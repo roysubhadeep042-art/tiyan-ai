@@ -309,7 +309,11 @@ export default function DashboardTab({
 
       try {
         const arrayBuffer = await recording.blob.arrayBuffer()
-        const res = await window.tiyan.voice.transcribe(arrayBuffer, recording.blob.type)
+        const res = await window.tiyan.voice.transcribe(
+          arrayBuffer,
+          recording.blob.type,
+          settings?.voiceLanguage
+        )
         if (res && res.success && res.text) {
           transcriptionSucceeded = true
           setQuickInput(res.text)

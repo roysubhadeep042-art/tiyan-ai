@@ -77,6 +77,16 @@ export default function Header({
             </span>
           </div>
 
+          <button
+            type="button"
+            onClick={() => window.tiyan?.miniOrb?.show()}
+            title="Switch to Floating Mini 3D Orb Mode"
+            className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/35 hover:border-cyan-400 text-[11px] font-medium text-cyan-300 transition-all shadow-[0_0_10px_rgba(0,240,255,0.12)]"
+          >
+            <span className="w-2 h-2 rounded-full bg-[#00f0ff] shadow-[0_0_6px_#00f0ff]" />
+            <span>Mini Orb</span>
+          </button>
+
           <div className="h-4 w-[1px] bg-navy-700" />
 
           <div className="flex items-center gap-1">

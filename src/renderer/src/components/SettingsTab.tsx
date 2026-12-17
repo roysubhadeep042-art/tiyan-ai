@@ -1,7 +1,11 @@
 import React, { useState, useEffect } from 'react'
 import { motion } from 'framer-motion'
 import QRCode from 'qrcode'
-import { AppSettings } from '@shared/types/dashboard'
+import {
+  AppSettings,
+  SUPPORTED_VOICE_LANGUAGES,
+  VoiceLanguageCode
+} from '@shared/types/dashboard'
 
 const PRO_CHECKOUT_URL = 'https://checkout.dodopayments.com/buy/pdt_0NsdQshlK53MIzmJfFNL'
 const PRO_PRODUCT_ID = 'pdt_0NsdQshlK53MIzmJfFNL'
@@ -742,21 +746,103 @@ export default function SettingsTab({
         </div>
       </div>
 
-      {/* Audio & Feedback */}
+      {/* Audio, Voice & Startup Preferences */}
       <div className="bg-navy-800 border border-navy-700 rounded-2xl p-6 flex flex-col gap-6">
-        <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-400">Audio &amp; Feedback</h3>
+        <div className="flex items-center justify-between flex-wrap gap-3">
+          <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+            Voice, Audio &amp; Desktop Mode
+          </h3>
+          <button
+            type="button"
+            onClick={() => window.tiyan?.miniOrb?.show()}
+            className="px-3.5 py-1.5 rounded-xl text-xs font-semibold bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/40 text-cyan-300 transition-all"
+          >
+            🫧 Launch Mini Orb Mode
+          </button>
+        </div>
+
         <div className="flex flex-col gap-5">
-          <div className="flex items-center justify-between">
-            <div>
-              <div className="text-xs font-medium text-slate-200">UI Sound Effects</div>
-              <div className="text-[10px] text-slate-500">Play subtle audio cues on button clicks and notifications</div>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div className="flex flex-col gap-1.5">
+              <label className="text-xs font-medium text-slate-200">Default Voice Language</label>
+              <select
+                value={settings.voiceLanguage ?? 'auto'}
+                onChange={(e) =>
+                  onUpdateSettings({
+                    ...settings,
+                    voiceLanguage: e.target.value as VoiceLanguageCode
+                  })
+                }
+                className="bg-navy-900 border border-navy-700 rounded-xl px-3.5 py-2 text-xs text-cyan-300 font-mono focus:outline-none focus:border-cyan-500"
+              >
+                {SUPPORTED_VOICE_LANGUAGES.map((lang) => (
+                  <option key={lang.id} value={lang.id}>
+                    {lang.nativeName}
+                  </option>
+                ))}
+              </select>
             </div>
-            <input
-              type="checkbox"
-              checked={settings.soundEffects}
-              onChange={(e) => onUpdateSettings({ ...settings, soundEffects: e.target.checked })}
-              className="w-4 h-4 accent-cyan-500 rounded cursor-pointer"
-            />
+
+            <div className="flex items-center justify-between bg-navy-900/70 border border-navy-700 rounded-xl px-3.5 py-2.5">
+              <div>
+                <div className="text-xs font-medium text-slate-200">Launch with Windows</div>
+                <div className="text-[10px] text-slate-500">Auto-start TIYAN AI on Windows boot</div>
+              </div>
+              <input
+                type="checkbox"
+                checked={settings.launchOnBoot ?? false}
+                onChange={async (e) => {
+                  const applied = await window.tiyan.system.setLoginItem(e.target.checked)
+                  onUpdateSettings({ ...settings, launchOnBoot: applied })
+                }}
+                className="w-4 h-4 accent-cyan-500 rounded cursor-pointer"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            <div className="flex items-center justify-between bg-navy-900/60 border border-navy-700 rounded-xl px-3.5 py-2.5">
+              <div>
+                <div className="text-xs font-medium text-slate-200">Continuous Conversation</div>
+                <div className="text-[10px] text-slate-500">Auto-listen 6s after reply</div>
+              </div>
+              <input
+                type="checkbox"
+                checked={settings.continuousConversation ?? true}
+                onChange={(e) =>
+                  onUpdateSettings({ ...settings, continuousConversation: e.target.checked })
+                }
+                className="w-4 h-4 accent-cyan-500 rounded cursor-pointer"
+              />
+            </div>
+
+            <div className="flex items-center justify-between bg-navy-900/60 border border-navy-700 rounded-xl px-3.5 py-2.5">
+              <div>
+                <div className="text-xs font-medium text-slate-200">Barge-In Interruption</div>
+                <div className="text-[10px] text-slate-500">Interrupt TTS by speaking</div>
+              </div>
+              <input
+                type="checkbox"
+                checked={settings.bargeInEnabled ?? true}
+                onChange={(e) =>
+                  onUpdateSettings({ ...settings, bargeInEnabled: e.target.checked })
+                }
+                className="w-4 h-4 accent-cyan-500 rounded cursor-pointer"
+              />
+            </div>
+
+            <div className="flex items-center justify-between bg-navy-900/60 border border-navy-700 rounded-xl px-3.5 py-2.5">
+              <div>
+                <div className="text-xs font-medium text-slate-200">UI Sound Effects</div>
+                <div className="text-[10px] text-slate-500">Chimes &amp; UI audio cues</div>
+              </div>
+              <input
+                type="checkbox"
+                checked={settings.soundEffects}
+                onChange={(e) => onUpdateSettings({ ...settings, soundEffects: e.target.checked })}
+                className="w-4 h-4 accent-cyan-500 rounded cursor-pointer"
+              />
+            </div>
           </div>
 
           <div className="pt-4 border-t border-navy-700/70 flex flex-col gap-4">
