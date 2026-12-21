@@ -37,6 +37,9 @@ export function detectLanguageFromText(text: string): string {
   if (/[\u4E00-\u9FFF]/.test(sample)) return 'zh'
 
   const lower = sample.toLowerCase()
+  const banglishRegex = /\b(kemon|acho|kemon acho|namaskar|nomoshkar|ki korcho|valo|bhalo|achi|tumi|ki khobor|ki abostha|dhonnobad)\b/i
+  if (banglishRegex.test(lower)) return 'bn'
+
   if (/[¿¡ñ]|\b(hola|gracias|buenos|cómo|qué|dónde|por favor|necesito|quiero|está)\b/i.test(lower)) {
     return 'es'
   }

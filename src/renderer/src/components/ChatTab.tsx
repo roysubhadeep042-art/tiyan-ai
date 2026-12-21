@@ -31,6 +31,8 @@ export default function ChatTab({
   const [isGenerating, setIsGenerating] = useState(false)
   const spokenMessageIds = useRef<Set<string>>(new Set())
   const speechControllerRef = useRef<StreamingSpeechController | null>(null)
+  const activeStreamCleanupRef = useRef<(() => void) | null>(null)
+  const activeStreamTokenRef = useRef(0)
 
   // ── Workspace & Tools Panel State ──────────────────────────────────────────
   const [showToolsPanel, setShowToolsPanel] = useState(false)
@@ -236,8 +238,13 @@ export default function ChatTab({
     const cleanPrompt = promptText.trim()
     if (!cleanPrompt || isGenerating) return
 
-    // Barge-in: cancel any active speech
+    // Barge-in: cancel any active speech & previous stream listener
     handleStopSpeaking()
+    if (activeStreamCleanupRef.current) {
+      activeStreamCleanupRef.current()
+      activeStreamCleanupRef.current = null
+    }
+    const token = ++activeStreamTokenRef.current
 
     let updatedMessages = [...currentConversation.messages]
     const lastMsg = updatedMessages[updatedMessages.length - 1]
@@ -301,6 +308,7 @@ export default function ChatTab({
     }
 
     const cleanup = window.tiyan.ai.onStreamChunk(({ chunk, done, error, fullText }) => {
+      if (activeStreamTokenRef.current !== token) return
       if (chunk) {
         accumulatedAssistantText += chunk
         streamSpeech?.pushChunk(chunk)
@@ -357,6 +365,9 @@ export default function ChatTab({
         onUpdateConversation(guaranteedConv)
         window.tiyan.memory.saveConversation(guaranteedConv)
         cleanup()
+        if (activeStreamCleanupRef.current === cleanup) {
+          activeStreamCleanupRef.current = null
+        }
 
         if (streamSpeech) {
           if (!accumulatedAssistantText.trim() && guaranteedContent) {
@@ -366,6 +377,7 @@ export default function ChatTab({
         }
       }
     })
+    activeStreamCleanupRef.current = cleanup
 
     const apiMessages = updatedMessages.map((m) => ({
       role: m.role,

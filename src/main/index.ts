@@ -644,7 +644,7 @@ ipcMain.handle(
             ? SUPPORTED_VOICE_LANGUAGES.find((l) => l.id === options.voiceLanguage)?.label
             : undefined
         voiceContext =
-          `\n\nConversational Voice Mode: Always respond concisely, warmly, and conversationally in the exact same language the user just spoke (English, Bengali, Spanish, Arabic, Chinese, French, or Hindi). Avoid markdown symbols, bullet lists, or URLs when speaking so TTS sounds natural.` +
+          `\n\nConversational Voice Mode & Language Intelligence: Always respond concisely, warmly, and conversationally in the exact same language the user just spoke (English, Bengali, Spanish, Arabic, Chinese, French, or Hindi). IMPORTANT: Recognize romanized Bengali / Sylheti (Banglish) written in English letters (such as "kemon acho", "namaskar", "nomoshkar", "ki korcho", "valo achi", "bhalo", "tumi") as Bengali, and reply naturally in Bengali. Avoid markdown symbols, bullet lists, or URLs when speaking so TTS sounds natural.` +
           (pinnedLangInfo ? ` If the user's message is ambiguous, respond in ${pinnedLangInfo}.` : '')
       }
 

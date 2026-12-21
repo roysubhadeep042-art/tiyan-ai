@@ -42,6 +42,9 @@ export function detectLanguage(
   if (/[\u4E00-\u9FFF]/.test(sample)) return LANG_MAP.zh
 
   const lower = sample.toLowerCase()
+  const banglishRegex = /\b(kemon|acho|kemon acho|namaskar|nomoshkar|ki korcho|valo|bhalo|achi|tumi|ki khobor|ki abostha|dhonnobad)\b/i
+  if (banglishRegex.test(lower)) return LANG_MAP.bn
+
   if (
     /[¿¡ñ]|\b(hola|gracias|buenos|cómo|qué|dónde|por favor|necesito|quiero|está|tengo)\b/i.test(
       lower
