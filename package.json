@@ -21,6 +21,7 @@
   "dependencies": {
     "@types/qrcode": "^1.5.6",
     "framer-motion": "^11.3.31",
+    "msedge-tts": "^1.4.1",
     "pdf-parse": "^1.1.1",
     "qrcode": "^1.5.4",
     "react": "^18.3.1",

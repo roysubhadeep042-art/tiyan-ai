@@ -541,7 +541,7 @@ export default function App(): React.JSX.Element {
             continue
           }
 
-          if (settingsRef.current.continuousConversation === false) {
+          if (settingsRef.current.continuousConversation !== true) {
             break
           }
 

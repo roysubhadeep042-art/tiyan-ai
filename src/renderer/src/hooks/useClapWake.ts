@@ -24,8 +24,8 @@ export interface UseClapWakeResult {
 
 const BANDPASS_FREQUENCY_HZ = 1800
 const BANDPASS_Q = 0.8
-const CLAP_DEBOUNCE_MS = 115
-const TTS_POST_COOLDOWN_MS = 400
+const CLAP_DEBOUNCE_MS = 125
+const TTS_POST_COOLDOWN_MS = 600
 
 export function useClapWake({
   enabled,
@@ -228,11 +228,11 @@ export function useClapWake({
 
           if (now >= cooldownUntil && now - lastClapPeakAt >= CLAP_DEBOUNCE_MS) {
             const clampedSens = Math.max(0.1, Math.min(1.0, opts.sensitivity))
-            const amplitudeThreshold = 0.28 - clampedSens * 0.23 // 0.257 (low sens) -> 0.05 (high sens)
-            const dynamicFloorThreshold = Math.max(amplitudeThreshold, noiseFloor * 3.1)
+            const amplitudeThreshold = 0.35 - clampedSens * 0.20 // 0.33 -> 0.15
+            const dynamicFloorThreshold = Math.max(amplitudeThreshold, noiseFloor * 3.5)
 
             // Transient peak must sharply exceed ambient noise floor
-            if (peak >= dynamicFloorThreshold && peak > rms * 1.45) {
+            if (peak >= dynamicFloorThreshold && peak > rms * 1.7) {
               lastClapPeakAt = now
 
               if (!opts.requireDoubleClap) {

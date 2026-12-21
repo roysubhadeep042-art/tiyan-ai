@@ -84,6 +84,16 @@ export function cleanTextForSpeech(text: string): string {
     .trim()
 }
 
+const REGIONAL_FALLBACKS: Record<string, string[]> = {
+  en: ['en-US', 'en-IN', 'en-GB'],
+  bn: ['bn-BD', 'bn-IN'],
+  zh: ['zh-CN', 'zh-TW'],
+  es: ['es-ES', 'es-MX'],
+  ar: ['ar-SA', 'ar-EG'],
+  hi: ['hi-IN'],
+  fr: ['fr-FR', 'fr-CA']
+}
+
 /**
  * Pick the highest-quality installed Windows / Edge neural voice matching the detected language.
  */
@@ -101,11 +111,15 @@ export function pickBestVoice(
   if (voices.length === 0) return null
 
   const prefix = langId.toLowerCase()
-  const exactLocale = bcp47.toLowerCase()
+  const fallbacks = REGIONAL_FALLBACKS[prefix] || [bcp47]
+
+  for (const locale of fallbacks) {
+    const match = voices.find((v) => v.lang.toLowerCase() === locale.toLowerCase())
+    if (match) return match
+  }
 
   const matching = voices.filter(
     (v) =>
-      v.lang.toLowerCase() === exactLocale ||
       v.lang.toLowerCase().startsWith(`${prefix}-`) ||
       v.lang.toLowerCase() === prefix
   )
@@ -115,8 +129,8 @@ export function pickBestVoice(
   const scoreVoice = (v: SpeechSynthesisVoice): number => {
     const name = v.name.toLowerCase()
     let score = 0
-    if (v.lang.toLowerCase() === exactLocale) score += 20
-    else if (v.lang.toLowerCase().startsWith(`${prefix}-`)) score += 12
+    if (fallbacks.some((f) => v.lang.toLowerCase() === f.toLowerCase())) score += 25
+    else if (v.lang.toLowerCase().startsWith(`${prefix}-`)) score += 15
     if (name.includes('natural')) score += 40
     if (name.includes('neural')) score += 35
     if (name.includes('online')) score += 25
@@ -159,6 +173,7 @@ export function createStreamingSpeechController(
   let streamFlushed = false
   let pauseTimer: ReturnType<typeof setTimeout> | null = null
   let hasNotifiedStart = false
+  let currentAudioElement: HTMLAudioElement | null = null
   let detectedLang: DetectedLanguageInfo = detectLanguage('', options.preferredLang)
 
   const finishPlayback = (): void => {
@@ -170,7 +185,7 @@ export function createStreamingSpeechController(
     }
   }
 
-  const speakNextSentence = (): void => {
+  const speakNextSentence = async (): Promise<void> => {
     if (stopped || muted) {
       sentenceQueue.length = 0
       finishPlayback()
@@ -189,7 +204,7 @@ export function createStreamingSpeechController(
 
     const cleanSentence = cleanTextForSpeech(next)
     if (!cleanSentence) {
-      speakNextSentence()
+      void speakNextSentence()
       return
     }
 
@@ -208,50 +223,69 @@ export function createStreamingSpeechController(
       if (pauseMs > 0 && (sentenceQueue.length > 0 || !streamFlushed)) {
         pauseTimer = setTimeout(() => {
           pauseTimer = null
-          speakNextSentence()
+          void speakNextSentence()
         }, pauseMs)
       } else {
-        speakNextSentence()
+        void speakNextSentence()
       }
     }
 
-    const speechSynth =
-      typeof window !== 'undefined'
-        ? (window as { speechSynthesis?: SpeechSynthesis }).speechSynthesis
-        : undefined
+    const fallbackToWebSpeech = (): void => {
+      if (stopped) return
+      const speechSynth =
+        typeof window !== 'undefined'
+          ? (window as { speechSynthesis?: SpeechSynthesis }).speechSynthesis
+          : undefined
 
-    if (speechSynth) {
-      const utterance = new SpeechSynthesisUtterance(cleanSentence)
-      utterance.rate = rate
-      utterance.lang = detectedLang.bcp47
-      const bestVoice = pickBestVoice(detectedLang.bcp47, detectedLang.id)
-      if (bestVoice) {
-        utterance.voice = bestVoice
-      }
+      if (speechSynth) {
+        const utterance = new SpeechSynthesisUtterance(cleanSentence)
+        utterance.rate = rate
+        utterance.lang = detectedLang.bcp47
+        const bestVoice = pickBestVoice(detectedLang.bcp47, detectedLang.id)
+        if (bestVoice) {
+          utterance.voice = bestVoice
+        }
 
-      utterance.onend = () => {
-        scheduleNext()
-      }
-      utterance.onerror = () => {
-        if (stopped) return
-        if (window.tiyan?.voice?.speak) {
-          window.tiyan.voice
-            .speak(cleanSentence, rate, detectedLang.id)
-            .catch(() => {})
-            .finally(() => scheduleNext())
-        } else {
+        utterance.onend = () => {
           scheduleNext()
         }
+        utterance.onerror = () => {
+          scheduleNext()
+        }
+        speechSynth.speak(utterance)
+      } else {
+        scheduleNext()
       }
-      speechSynth.speak(utterance)
-    } else if (window.tiyan?.voice?.speak) {
-      window.tiyan.voice
-        .speak(cleanSentence, rate, detectedLang.id)
-        .catch(() => {})
-        .finally(() => scheduleNext())
-    } else {
-      scheduleNext()
     }
+
+    // Try Edge Neural TTS from main process via IPC first
+    if (window.tiyan?.voice?.speak) {
+      try {
+        const res = await window.tiyan.voice.speak(cleanSentence, rate, detectedLang.id)
+        if (stopped) return
+        if (res?.success && res.audioBase64) {
+          const audio = new Audio(`data:audio/mp3;base64,${res.audioBase64}`)
+          currentAudioElement = audio
+          audio.onended = () => {
+            currentAudioElement = null
+            scheduleNext()
+          }
+          audio.onerror = () => {
+            currentAudioElement = null
+            fallbackToWebSpeech()
+          }
+          await audio.play().catch(() => {
+            currentAudioElement = null
+            fallbackToWebSpeech()
+          })
+          return
+        }
+      } catch {
+        // ignore IPC error, fall back to Web Speech
+      }
+    }
+
+    fallbackToWebSpeech()
   }
 
   const extractCompleteSentences = (): void => {
@@ -307,6 +341,13 @@ export function createStreamingSpeechController(
       if (pauseTimer) {
         clearTimeout(pauseTimer)
         pauseTimer = null
+      }
+      if (currentAudioElement) {
+        try {
+          currentAudioElement.pause()
+          currentAudioElement.currentTime = 0
+        } catch {}
+        currentAudioElement = null
       }
       const speechSynth =
         typeof window !== 'undefined'

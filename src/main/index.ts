@@ -149,6 +149,7 @@ function createMiniOrbWindow(): BrowserWindow {
     resizable: false,
     skipTaskbar: true,
     alwaysOnTop: true,
+    focusable: true,
     hasShadow: false,
     show: false,
     webPreferences: {
@@ -162,6 +163,7 @@ function createMiniOrbWindow(): BrowserWindow {
   })
 
   miniOrbWindow.setAlwaysOnTop(true, 'floating')
+  miniOrbWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true })
 
   miniOrbWindow.on('closed', () => {
     miniOrbWindow = null
@@ -187,12 +189,12 @@ function showMiniOrb(hideDashboard: boolean = true): void {
     const win = createMiniOrbWindow()
     win.once('ready-to-show', () => {
       if (!win.isDestroyed()) {
-        win.show()
+        win.showInactive()
       }
     })
     return
   }
-  miniOrbWindow.show()
+  miniOrbWindow.showInactive()
 }
 
 function toggleMiniOrb(): void {

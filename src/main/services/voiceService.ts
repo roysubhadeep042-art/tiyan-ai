@@ -1,4 +1,5 @@
 import { execFile, ChildProcess } from 'child_process'
+import { MsEdgeTTS, OUTPUT_FORMAT } from 'msedge-tts'
 import { aiProviderManager } from './aiProvider'
 
 export interface VoiceListenResponse {
@@ -7,14 +8,24 @@ export interface VoiceListenResponse {
   error?: string
 }
 
-const LANG_CULTURE_MAP: Record<string, string> = {
-  en: 'en-US',
-  bn: 'bn-BD',
-  es: 'es-ES',
-  ar: 'ar-SA',
-  zh: 'zh-CN',
-  fr: 'fr-FR',
-  hi: 'hi-IN'
+const REGIONAL_CULTURE_MAP: Record<string, string[]> = {
+  en: ['en-US', 'en-IN', 'en-GB'],
+  bn: ['bn-BD', 'bn-IN'],
+  zh: ['zh-CN', 'zh-TW'],
+  es: ['es-ES', 'es-MX'],
+  ar: ['ar-SA', 'ar-EG'],
+  hi: ['hi-IN'],
+  fr: ['fr-FR', 'fr-CA']
+}
+
+const EDGE_VOICE_MAP: Record<string, { primary: string; fallback?: string }> = {
+  en: { primary: 'en-US-AriaNeural', fallback: 'en-IN-NeerjaNeural' },
+  bn: { primary: 'bn-IN-TanishaaNeural', fallback: 'bn-BD-NabanitaNeural' },
+  zh: { primary: 'zh-CN-XiaoxiaoNeural' },
+  es: { primary: 'es-ES-ElviraNeural', fallback: 'es-MX-DaliaNeural' },
+  ar: { primary: 'ar-SA-ZariyahNeural', fallback: 'ar-EG-SalmaNeural' },
+  hi: { primary: 'hi-IN-SwaraNeural' },
+  fr: { primary: 'fr-FR-DeniseNeural', fallback: 'fr-CA-SylvieNeural' }
 }
 
 export function detectLanguageFromText(text: string): string {
@@ -54,21 +65,82 @@ export class VoiceService {
   private currentSpeakProcess: ChildProcess | null = null
 
   /**
-   * Run offline text-to-speech using Windows PowerShell System.Speech.Synthesis
+   * Synthesize natural speech using Edge Neural TTS with automatic Windows SAPI offline fallback.
    */
-  async speak(text: string, rate: number = 1.0, lang?: string): Promise<{ success: boolean; error?: string }> {
+  async speak(text: string, rate: number = 1.0, lang?: string): Promise<{ success: boolean; audioBase64?: string; error?: string }> {
     this.stopSpeaking()
     const cleanText = (text || '').replace(/"/g, '`"').trim()
     if (!cleanText) return { success: true }
 
-    // PowerShell rate range is typically -10 to 10. Map 0.5-2.0 speed to -4 to 4
-    const psRate = Math.min(10, Math.max(-10, Math.round((rate - 1.0) * 8)))
-    const normLang = normalizeLanguageCode(lang)
-    const culture = normLang ? LANG_CULTURE_MAP[normLang] : undefined
+    const normLang = normalizeLanguageCode(lang) || 'en'
+    const voiceConfig = EDGE_VOICE_MAP[normLang] || EDGE_VOICE_MAP.en
 
-    const cultureSelectSnippet = culture
-      ? `try { $synth.SelectVoiceByHints([System.Speech.Synthesis.VoiceGender]::NotSet, [System.Speech.Synthesis.VoiceAge]::NotSet, 0, [System.Globalization.CultureInfo]::GetCultureInfo('${culture}')) } catch {}`
-      : ''
+    try {
+      const edgePromise = (async () => {
+        const tts = new MsEdgeTTS()
+        await tts.setMetadata(
+          voiceConfig.primary,
+          OUTPUT_FORMAT.AUDIO_24KHZ_96KBITRATE_MONO_MP3
+        )
+        const audioStream = await tts.toStream(cleanText)
+        const chunks: Buffer[] = []
+        for await (const chunk of audioStream) {
+          chunks.push(Buffer.from(chunk))
+        }
+        const buffer = Buffer.concat(chunks)
+        if (buffer.length > 100) {
+          return buffer.toString('base64')
+        }
+        if (voiceConfig.fallback) {
+          const ttsFallback = new MsEdgeTTS()
+          await ttsFallback.setMetadata(
+            voiceConfig.fallback,
+            OUTPUT_FORMAT.AUDIO_24KHZ_96KBITRATE_MONO_MP3
+          )
+          const fallbackStream = await ttsFallback.toStream(cleanText)
+          const fbChunks: Buffer[] = []
+          for await (const chunk of fallbackStream) {
+            fbChunks.push(Buffer.from(chunk))
+          }
+          const fbBuffer = Buffer.concat(fbChunks)
+          if (fbBuffer.length > 100) {
+            return fbBuffer.toString('base64')
+          }
+        }
+        throw new Error('Edge TTS buffer empty')
+      })()
+
+      const timeoutPromise = new Promise<string>((_, reject) =>
+        setTimeout(() => reject(new Error('Edge TTS timeout')), 4000)
+      )
+
+      const base64Audio = await Promise.race([edgePromise, timeoutPromise])
+      return { success: true, audioBase64: base64Audio }
+    } catch {
+      return this.speakWindowsSapi(cleanText, rate, normLang)
+    }
+  }
+
+  private async speakWindowsSapi(text: string, rate: number = 1.0, normLang: string): Promise<{ success: boolean; error?: string }> {
+    const psRate = Math.min(10, Math.max(-10, Math.round((rate - 1.0) * 8)))
+    const cultures = REGIONAL_CULTURE_MAP[normLang] || ['en-US', 'en-IN', 'en-GB']
+
+    const cultureSelectSnippet = `
+    $cultures = @(${cultures.map(c => `'${c}'`).join(', ')})
+    $selected = $false
+    foreach ($c in $cultures) {
+      try {
+        $synth.SelectVoiceByHints([System.Speech.Synthesis.VoiceGender]::NotSet, [System.Speech.Synthesis.VoiceAge]::NotSet, 0, [System.Globalization.CultureInfo]::GetCultureInfo($c))
+        $selected = $true
+        break
+      } catch {}
+    }
+    if (-not $selected) {
+      try {
+        $synth.SelectVoiceByHints([System.Speech.Synthesis.VoiceGender]::NotSet, [System.Speech.Synthesis.VoiceAge]::NotSet, 0, [System.Globalization.CultureInfo]::GetCultureInfo('en-US'))
+      } catch {}
+    }
+    `
 
     const script = `
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
@@ -77,7 +149,7 @@ try {
   $synth = New-Object System.Speech.Synthesis.SpeechSynthesizer
   ${cultureSelectSnippet}
   $synth.Rate = ${psRate}
-  $synth.Speak("${cleanText}")
+  $synth.Speak("${text}")
   $synth.Dispose()
   exit 0
 } catch {
